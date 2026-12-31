@@ -79,6 +79,11 @@ progress{width:100%;height:10px;accent-color:var(--accent)}
 #flash.on{animation:fl .3s}@keyframes fl{from{opacity:.75}to{opacity:0}}
 #status{position:absolute;left:50%;top:max(12px,env(safe-area-inset-top));transform:translateX(-50%);background:rgba(0,0,0,.68);padding:7px 16px;border-radius:99px;font-weight:700;font-size:15px;width:max-content;max-width:92%;text-align:center;pointer-events:none}
 #status.ok{color:var(--ok)}
+#count{position:absolute;left:50%;top:50%;width:150px;height:150px;margin:-75px 0 0 -75px;border-radius:50%;background:rgba(0,0,0,.6);color:var(--guide);display:grid;place-items:center;font-size:96px;line-height:1;pointer-events:none}
+#cMode{display:flex;border:1px solid var(--cam-line);border-radius:12px;overflow:hidden}
+#cMode button{flex:1;min-height:46px;border:0;background:var(--cam-btn);color:var(--cam-ink);font:700 15px inherit;font-family:inherit;cursor:pointer}
+#cMode button[aria-pressed=true]{background:var(--cam-ink);color:var(--cam-bg)}
+#cMode button:disabled{opacity:.5}
 .bar{padding:10px 12px max(12px,env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:10px}
 .bar .tools,.bar .shoot{display:flex;gap:8px;align-items:center;justify-content:space-between}
 .cb{flex:1;min-height:46px;padding:6px 8px;border:1px solid var(--cam-line);border-radius:12px;background:var(--cam-btn);color:var(--cam-ink);font:600 13px inherit;font-family:inherit;line-height:1.3;cursor:pointer}
@@ -135,7 +140,7 @@ dialog p{margin:0 0 18px;white-space:pre-line}
   <div class="img" id="vWrap"><img id="vImg" alt=""></div>
   <div class="bar">
     <div class="tools"><button class="cb" id="vPrev">‹ 前</button><span class="num" id="vNo" style="flex:1;text-align:center"></span><button class="cb" id="vNext">次 ›</button></div>
-    <div class="tools"><button class="cb" id="vRetake">見開きを撮り直す</button><button class="cb" id="vDel">このページを消す</button><button class="cb" id="vClose">閉じる</button></div>
+    <div class="tools"><button class="cb" id="vRetake">撮り直す</button><button class="cb" id="vDel">このページを消す</button><button class="cb" id="vClose">閉じる</button></div>
   </div>
 </div>
 
@@ -144,10 +149,12 @@ dialog p{margin:0 0 18px;white-space:pre-line}
     <video id="video" playsinline muted autoplay></video>
     <svg id="ov" aria-hidden="true"></svg>
     <div id="flash"></div>
+    <div id="count" class="num" aria-hidden="true" hidden></div>
     <div id="status" role="status"></div>
     <div id="camerr" hidden></div>
   </div>
   <div class="bar">
+    <div id="cMode"><button data-v="single">1ページ</button><button data-v="spread">見開き</button></div>
     <div class="tools">
       <button class="cb" id="cFrame" aria-pressed="false">枠を合わせる</button>
       <button class="cb" id="cRot">本の向き</button>
@@ -322,16 +329,19 @@ async function drawPdf(){
 
 /* ===== 撮影 ===== */
 const DEF={rot:null,x0:.04,x1:.96,y0:.04,y1:.96,mid:.5};
-const setKey=()=>"hon_scan_"+(camW>=camH?"yoko":"tate");
-const PACES=[["ふつう",900],["ゆっくり",1600],["はやい",500]];
+const setKey=(m=mode)=>"hon_scan_"+(camW>=camH?"yoko":"tate")+(m==="single"?"_1":"");
+const PACES=[["ふつう 2.5秒",2500],["ゆっくり 4秒",4000],["はやい 1.5秒",1500]];
+let mode="spread"; /* spread＝見開き / single＝1ページ */
 let stream=null,cap=null,camW=0,camH=0,S={...DEF},retake=null,busy=false,auto=false,framing=false,pace=+(localStorage.hon_scan_pace||0)%3,timer=0,wake=null,camRun=0,count=0,nextShot=1,ac;
 const video=$("video");
 const toJpeg=(c,q)=>new Promise((ok,ng)=>c.toBlob(b=>b?ok(b):ng(new Error("画像にできませんでした")),"image/jpeg",q));
 function status(t,ok){const s=$("status");if(s.textContent!==t)s.textContent=t;s.classList.toggle("ok",!!ok)}
 async function startCam(rt){
-  stopCam();const run=++camRun;retake=Number.isFinite(rt)?rt:null;busy=false;auto=retake===null&&localStorage.hon_scan_auto!=="0";framing=false;
+  stopCam();const run=++camRun;retake=Number.isFinite(rt)?rt:null;busy=false;lastSig=lastFull=null;auto=retake===null&&localStorage.hon_scan_auto!=="0";framing=false;
   show($("camerr"),false);status("カメラを準備しています");buttons();
-  const ps=await getPages(cur);count=ps.length;nextShot=ps.reduce((m,p)=>Math.max(m,p.shot),0)+1;
+  const ps=await getPages(cur);count=ps.length;
+  /* 撮り直しは元と同じ撮り方、続きは最後に使った撮り方で始める */
+  const ref=retake!==null?ps.find(p=>p.shot===retake):ps.at(-1);mode=ref?.side==="S"?"single":"spread";buttons();nextShot=ps.reduce((m,p)=>Math.max(m,p.shot),0)+1;
   try{
     if(!navigator.mediaDevices?.getUserMedia)throw Object.assign(new Error,{name:"NoCam"});
     const st=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"environment"},width:{ideal:2560},height:{ideal:1920},aspectRatio:{ideal:4/3}}});
@@ -350,10 +360,14 @@ async function keepAwake(){try{wake=await navigator.wakeLock?.request("screen")}
 document.addEventListener("visibilitychange",()=>{if($("cam").hidden)return;if(document.visibilityState==="visible"){if(!stream||stream.getVideoTracks()[0]?.readyState==="ended")startCam(retake);else{keepAwake();resetWatch()}}});
 function sized(){if(!video.videoWidth||(video.videoWidth===camW&&video.videoHeight===camH))return;
   camW=video.videoWidth;camH=video.videoHeight;
-  let sv={};try{sv=JSON.parse(localStorage[setKey()]||"{}")}catch{}
-  S={...DEF,...sv};if(S.rot===null)S.rot=camW>=camH?0:90;drawOv();resetWatch()}
+  loadS();drawOv();resetWatch()}
+/* 枠は「見開き」と「1ページ」で別々に覚える。1ページの最初の枠は、見開きの枠の真ん中・半分の幅 */
+const readS=m=>{try{return JSON.parse(localStorage[setKey(m)]||"{}")}catch{return{}}};
+function loadS(){const base={...DEF,...readS("spread")};if(base.rot===null)base.rot=camW>=camH?0:90;S=base;if(mode!=="single")return;
+  const v=vert(),lo=v?"x":"y",half=(S[lo+"1"]-S[lo+"0"])*.27,one={...S,[lo+"0"]:Math.max(0,S.mid-half),[lo+"1"]:Math.min(1,S.mid+half)};
+  S={...one,...readS("single"),rot:base.rot}}
 video.addEventListener("resize",sized);video.addEventListener("loadedmetadata",sized);addEventListener("resize",()=>drawOv());
-const saveS=()=>{localStorage[setKey()]=JSON.stringify(S)};
+const saveS=()=>{localStorage[setKey()]=JSON.stringify(S);if(mode==="single")localStorage[setKey("spread")]=JSON.stringify({...DEF,...readS("spread"),rot:S.rot})};
 
 /* 画面に重ねる枠。rot は「本の上側が画面のどちらを向くか」（0上・90右・180下・270左） */
 const vert=()=>S.rot%180===0; /* とじ目が画面で縦線か */
@@ -366,71 +380,89 @@ function drawOv(){const o=$("ov");o.textContent="";if(!camW)return;const b=box()
   el("path",{d:`M0 0H${b.W}V${b.H}H0ZM${x0} ${y0}V${y1}H${x1}V${y0}Z`,fill:"rgba(0,0,0,.45)"});
   el("rect",{x:x0,y:y0,width:x1-x0,height:y1-y0,fill:"none",stroke:css,"stroke-width":2});
   const m=vert()?X(S.mid):Y(S.mid);
-  el("line",{...(vert()?{x1:m,x2:m,y1:y0,y2:y1}:{x1:x0,x2:x1,y1:m,y2:m}),stroke:css,"stroke-width":2,"stroke-dasharray":"9 7"});
+  if(mode!=="single")el("line",{...(vert()?{x1:m,x2:m,y1:y0,y2:y1}:{x1:x0,x2:x1,y1:m,y2:m}),stroke:css,"stroke-width":2,"stroke-dasharray":"9 7"});
   const tx=(x,y,t)=>{const r=(S.rot===90?90:S.rot===270?-90:S.rot);el("text",{x,y,fill:css,"font-size":14,"font-weight":700,"text-anchor":"middle","dominant-baseline":"middle",transform:`rotate(${r} ${x} ${y})`,style:"paint-order:stroke;stroke:rgba(0,0,0,.7);stroke-width:4px"},t)};
   const cx=(x0+x1)/2,cy=(y0+y1)/2,a=firstIsLeft()?"左ページ":"右ページ",z=firstIsLeft()?"右ページ":"左ページ";
-  if(vert()){tx((x0+m)/2,cy,a);tx((m+x1)/2,cy,z)}else{tx(cx,(y0+m)/2,a);tx(cx,(m+y1)/2,z)}
+  if(mode==="single")tx(cx,cy,"1ページ");else if(vert()){tx((x0+m)/2,cy,a);tx((m+x1)/2,cy,z)}else{tx(cx,(y0+m)/2,a);tx(cx,(m+y1)/2,z)}
   const T={0:[cx,y0+20],90:[x1-20,cy],180:[cx,y1-20],270:[x0+20,cy]}[S.rot];tx(...T,"▲ 本の上");
-  if(framing){const h=(x,y)=>el("circle",{cx:x,cy:y,r:13,fill:css,stroke:"#1a1c1e","stroke-width":2});h(x0,cy);h(x1,cy);h(cx,y0);h(cx,y1);vert()?h(m,y1-(y1-y0)*.22):h(x0+(x1-x0)*.22,m)}
+  if(framing){const h=(x,y)=>el("circle",{cx:x,cy:y,r:13,fill:css,stroke:"#1a1c1e","stroke-width":2});h(x0,cy);h(x1,cy);h(cx,y0);h(cx,y1);if(mode!=="single")vert()?h(m,y1-(y1-y0)*.22):h(x0+(x1-x0)*.22,m)}
 }
 let drag=null;
 $("ov").onpointerdown=e=>{if(!framing||!camW)return;const b=box(),r=$("stage").getBoundingClientRect(),px=(e.clientX-r.left-b.x)/b.w,py=(e.clientY-r.top-b.y)/b.h;
-  const c=[["x0",Math.abs(px-S.x0)*b.w],["x1",Math.abs(px-S.x1)*b.w],["y0",Math.abs(py-S.y0)*b.h],["y1",Math.abs(py-S.y1)*b.h],["mid",vert()?Math.abs(px-S.mid)*b.w:Math.abs(py-S.mid)*b.h]].sort((p,q)=>p[1]-q[1])[0];
+  const c=[["x0",Math.abs(px-S.x0)*b.w],["x1",Math.abs(px-S.x1)*b.w],["y0",Math.abs(py-S.y0)*b.h],["y1",Math.abs(py-S.y1)*b.h],["mid",vert()?Math.abs(px-S.mid)*b.w:Math.abs(py-S.mid)*b.h]].filter(q=>mode!=="single"||q[0]!=="mid").sort((p,q)=>p[1]-q[1])[0];
   if(c[1]<44){drag=c[0];$("ov").setPointerCapture(e.pointerId)}};
 $("ov").onpointermove=e=>{if(!drag)return;const b=box(),r=$("stage").getBoundingClientRect(),px=(e.clientX-r.left-b.x)/b.w,py=(e.clientY-r.top-b.y)/b.h,cl=(v,a,z)=>Math.min(z,Math.max(a,v)),G=.12;
   const lo=vert()?"x":"y";
   if(drag==="mid")S.mid=cl(vert()?px:py,S[lo+"0"]+G,S[lo+"1"]-G);
-  else{const ax=drag[0],v=ax==="x"?px:py,g=ax===lo,a=drag[1]==="0";S[drag]=a?cl(v,0,g?S.mid-G:S[ax+"1"]-.2):cl(v,g?S.mid+G:S[ax+"0"]+.2,1)}
+  else{const ax=drag[0],v=ax==="x"?px:py,g=ax===lo&&mode!=="single",a=drag[1]==="0";S[drag]=a?cl(v,0,g?S.mid-G:S[ax+"1"]-.2):cl(v,g?S.mid+G:S[ax+"0"]+.2,1)}
   drawOv()};
 $("ov").onpointerup=$("ov").onpointercancel=()=>{if(drag){drag=null;saveS();resetWatch()}};
 
-function buttons(){$("cAuto").setAttribute("aria-pressed",auto);$("cAuto").textContent=auto?"自動 入":"自動 切";$("cPace").textContent="待つ時間\n"+PACES[pace][0];$("cPace").style.whiteSpace="pre-line";
+function buttons(){[...$("cMode").children].forEach(b=>{b.setAttribute("aria-pressed",b.dataset.v===mode);b.disabled=retake!==null});$("cAuto").setAttribute("aria-pressed",auto);$("cAuto").textContent=auto?"自動 入":"自動 切";$("cPace").textContent="待つ時間\n"+PACES[pace][0];$("cPace").style.whiteSpace="pre-line";
   $("cFrame").setAttribute("aria-pressed",framing);$("cFrame").textContent=framing?"これで決まり":"枠を合わせる";show($("cAuto").parentNode,true);$("cAuto").disabled=retake!==null;$("shutter").disabled=framing;$("cDone").textContent=retake!==null?"やめる":"終わる"}
 $("cAuto").onclick=()=>{auto=!auto;localStorage.hon_scan_auto=auto?"1":"0";sound(0);resetWatch();buttons()};
 $("cPace").onclick=()=>{pace=(pace+1)%3;localStorage.hon_scan_pace=pace;buttons()};
 $("cFrame").onclick=()=>{framing=!framing;resetWatch();buttons();drawOv()};
-$("cRot").onclick=()=>{const o=vert();S.rot=(S.rot+90)%360;if(o!==vert())S.mid=vert()?(S.x0+S.x1)/2:(S.y0+S.y1)/2;saveS();drawOv()};
+$("cRot").onclick=()=>{const o=vert();S.rot=(S.rot+90)%360;if(mode==="single"){saveS();const k=setKey("spread"),b={...DEF,...readS("spread")};if(o!==vert()){b.mid=vert()?(b.x0+b.x1)/2:(b.y0+b.y1)/2;localStorage[k]=JSON.stringify(b)}}
+  else{if(o!==vert())S.mid=vert()?(S.x0+S.x1)/2:(S.y0+S.y1)/2;saveS()}drawOv();resetWatch()};
+[...$("cMode").children].forEach(b=>b.onclick=()=>{if(busy||mode===b.dataset.v)return;mode=b.dataset.v;if(camW)loadS();lastSig=null;resetWatch();buttons();drawOv()});
 $("cDone").onclick=()=>go("book/"+cur.id);
 $("shutter").onclick=()=>{sound(0);shoot()};
 
 function sound(kind){try{ac=ac||new AudioContext();if(ac.state==="suspended")ac.resume();if(!kind)return;const t=ac.currentTime;
   if(kind===1){for(const d of [0,.07]){const n=ac.createBufferSource(),b=ac.createBuffer(1,ac.sampleRate*.04,ac.sampleRate),a=b.getChannelData(0);for(let i=0;i<a.length;i++)a[i]=(Math.random()*2-1)*(1-i/a.length)**3;n.buffer=b;const g=ac.createGain();g.gain.value=.7;n.connect(g).connect(ac.destination);n.start(t+d)}}
+  else if(kind===3){const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=880;g.gain.setValueAtTime(.12,t);g.gain.exponentialRampToValueAtTime(.001,t+.09);o.connect(g).connect(ac.destination);o.start(t);o.stop(t+.1)}
   else{const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=220;g.gain.value=.25;o.connect(g).connect(ac.destination);o.start(t);o.stop(t+.35)}}catch{}}
 document.addEventListener("pointerdown",()=>sound(0),{once:true});
 
 /* ----- 自動シャッター：めくる動きがあった → 手が止まった → 前のページと違う → 撮る ----- */
-const GW=128,GH=96,CW=16,CH=12;
+const GW=48,GH=36,K=8,CW=16,CH=12; /* 8×8点の平均をとって粗く比べる。細かい文字の揺れに反応しないため */
 const MOVE=14,      /* 明るさがこれ以上変わった点を「動いた」とみなす */
-      STILL=.012,   /* 動いた点がこの割合より少なければ「止まっている」 */
+      STILL=.01,    /* 動いた点がこの割合より少なければ「止まっている」 */
+      SHAKE=.02,    /* 数えている間は、これより小さい動き（手の震えなど）なら数え直さない */
       TURN=.25,     /* 枠の中のこの割合以上が一度でも動いたら「めくった」 */
-      SAME=.006;    /* 前に撮った絵との違いがこれより少なければ同じページ */
-const sm=document.createElement("canvas");sm.width=GW;sm.height=GH;const sg=sm.getContext("2d",{willReadFrequently:true});
-let prev=null,lastSig=null,cells=null,turned=true,stillAt=0,quiet=0,msgUntil=0;
-function resetWatch(){prev=null;cells=new Uint8Array(CW*CH);turned=true;stillAt=0;quiet=performance.now()+500}
-function sig(){sg.drawImage(video,S.x0*camW,S.y0*camH,(S.x1-S.x0)*camW,(S.y1-S.y0)*camH,0,0,GW,GH);const d=sg.getImageData(0,0,GW,GH).data,g=new Uint8Array(GW*GH);
-  for(let i=0;i<g.length;i++)g[i]=(d[i*4]*77+d[i*4+1]*150+d[i*4+2]*29)>>8;return g}
+      SAME=.01;    /* 前に撮った絵との違いがこれより少なければ同じページ */
+const sm=document.createElement("canvas");sm.width=GW*K;sm.height=GH*K;const sg=sm.getContext("2d",{willReadFrequently:true});
+let from=null,lastFull=null,fresh=true,told=0,prev=null,lastSig=null,cells=null,turned=true,stillAt=0,quiet=0,msgUntil=0;
+function resetWatch(){prev=null;cells=new Uint8Array(CW*CH);turned=true;fresh=true;stillAt=0;tick(0);quiet=performance.now()+500}
+/* 画面の真ん中に 1→2→3 を出す（0で消す）。本を見ていても分かるよう小さく音も鳴らす */
+function tick(n){if(n===told)return;told=n;const c=$("count");show(c,n>0);if(!n)return;c.textContent=n;c.style.transform=`rotate(${S.rot}deg)`;sound(3)}
+function sig(full){const W=GW*K,H=GH*K;full?sg.drawImage(video,0,0,W,H):sg.drawImage(video,S.x0*camW,S.y0*camH,(S.x1-S.x0)*camW,(S.y1-S.y0)*camH,0,0,W,H);
+  const d=sg.getImageData(0,0,W,H).data,t=new Uint32Array(GW*GH),g=new Uint8Array(GW*GH);
+  for(let y=0,i=0;y<H;y++)for(let x=0;x<W;x++,i+=4)t[(y/K|0)*GW+(x/K|0)]+=d[i]*77+d[i+1]*150+d[i+2]*29;
+  for(let i=0;i<g.length;i++)g[i]=t[i]/(256*K*K);return g}
 /* 部屋の明るさやカメラの自動調整で全体が明るく（暗く）なった分は、2通りの方法で差し引き、違いが少ないほうを採る */
-function diff(a,b,mark){const N=a.length,st=v=>{let m=0,q=0;for(let i=0;i<N;i++){m+=v[i];q+=v[i]*v[i]}m/=N;return[m,Math.sqrt(q/N-m*m)||1]};
+function diff(a,b,mark,T=MOVE){const N=a.length,st=v=>{let m=0,q=0;for(let i=0;i<N;i++){m+=v[i];q+=v[i]*v[i]}m/=N;return[m,Math.sqrt(q/N-m*m)||1]};
   const h=new Uint32Array(511);for(let i=0;i<N;i++)h[a[i]-b[i]+255]++;let c=0,md=0;while((c+=h[md])<N/2)md++;md-=255;
   const [ma,sa]=st(a),[mb,sb]=st(b),k=Math.min(1.8,Math.max(.55,sa/sb));
-  const run=(g,o)=>{let n=0;const per=new Uint16Array(CW*CH);for(let i=0;i<N;i++)if(Math.abs(a[i]-b[i]*g-o)>MOVE){n++;per[((i/GW|0)*CH/GH|0)*CW+((i%GW)*CW/GW|0)]++}return{n,per}};
+  const run=(g,o)=>{let n=0;const per=new Uint16Array(CW*CH);for(let i=0;i<N;i++)if(Math.abs(a[i]-b[i]*g-o)>T){n++;per[((i/GW|0)*CH/GH|0)*CW+((i%GW)*CW/GW|0)]++}return{n,per}};
   const p=run(1,md),q=run(k,ma-mb*k),r=q.n<p.n?q:p;
-  if(mark)r.per.forEach((v,i)=>{if(v>6)mark[i]=1});return r.n/N}
+  if(mark)r.per.forEach((v,i)=>{if(v>1)mark[i]=1});return r.n/N}
 function watch(){
   if(!stream||!camW||busy||video.readyState<2)return;const now=performance.now();
-  if(framing)return status("黄色い枠を本に、点線をとじ目に合わせます");
+  if(framing||!auto||retake!==null)tick(0);
+  if(framing)return status(mode==="single"?"黄色い枠をページに合わせます":"黄色い枠を本に、点線をとじ目に合わせます");
   if(retake!==null)return status("撮り直し：丸いボタンで撮ります");
   if(!auto)return status(`${count}ページ・丸いボタンで撮ります`);
   if(now<quiet)return;
-  const s=sig();if(!prev){prev=s;return}
+  const s=sig();
+  /* 撮り方や枠を変えた直後：さっき撮ったのと同じ場面なら、めくるまで待つ */
+  if(fresh){fresh=false;if(lastFull&&diff(sig(true),lastFull,null,6)<.05)turned=false}
+  if(!prev){prev=s;return}
   const d=diff(s,prev,cells);prev=s;
   if(!turned&&cells.reduce((a,b)=>a+b,0)/cells.length>=TURN)turned=true;
-  if(d>STILL){stillAt=0;if(now>msgUntil)status("動いています…");return}
-  if(!stillAt)stillAt=now;
-  if(!turned){if(now-stillAt>2500)cells.fill(0);if(now>msgUntil)status(`${count}ページ・めくってください`);return}
-  if(now-stillAt<PACES[pace][1]){if(now>msgUntil)status("そのまま…",true);return}
-  if(lastSig&&diff(s,lastSig)<SAME){turned=false;cells.fill(0);return}
-  shoot(s);
+  if(d>(turned&&stillAt?SHAKE:STILL)){stillAt=0;tick(0);if(now>msgUntil)status("動いています…");return}
+  /* 数え始めの絵とも比べる。手がゆっくり入ってきたときも数え直すため */
+  if(turned&&stillAt&&diff(s,from)>SHAKE){stillAt=0;tick(0);return}
+  if(!stillAt){stillAt=now;from=s}
+  const t=now-stillAt;
+  if(!turned){if(t>2500)cells.fill(0);if(now>msgUntil)status(`${count}ページ・めくってください`);return}
+  if(t<250)return;
+  if(!told&&lastSig&&diff(s,lastSig,null,6)<SAME){turned=false;cells.fill(0);return}
+  const P=PACES[pace][1];
+  if(t<P){status("そのまま…",true);tick(Math.min(3,1+Math.floor((t-250)/(P-250)*3)));return}
+  if(d>STILL&&t<P+1500)return; /* 撮る瞬間に少し揺れていたら、おさまるまで待つ */
+  tick(0);shoot(s);
 }
 
 /* ----- 撮る → 向きをそろえる → 左右に分ける → 保存 ----- */
@@ -451,10 +483,10 @@ function turnOf(bm,ref){const c=document.createElement("canvas");c.width=64;c.he
   for(const r of flip?[90,270]:[0,180]){g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,64,64);g.translate(32,32);g.rotate(r*Math.PI/180);g.drawImage(bm,-32,-32,64,64);const o=gray();let s=r===180?-.1:0;for(let i=0;i<4096;i++)s+=o[i]*base[i];if(s>bs){bs=s;best=r}}
   return best}
 async function shoot(s){
-  if(busy||!stream||framing)return;busy=true;const run=camRun,book=cur,rt=retake,Z={...S},vt=vert(),fl=firstIsLeft(),cw=camW,ch=camH;$("shutter").disabled=true;status("撮っています");
+  if(busy||!stream||framing)return;busy=true;tick(0);const one=mode==="single",run=camRun,book=cur,rt=retake,Z={...S},vt=vert(),fl=firstIsLeft(),cw=camW,ch=camH;$("shutter").disabled=true;status("撮っています");
   try{
     const ref=document.createElement("canvas");ref.width=ref.height=64;ref.getContext("2d").drawImage(video,0,0,64,64);
-    const now=s||sig();const bm=await grab();const r0=turnOf(bm,ref);
+    const now=s||sig(),full=sig(true);const bm=await grab();const r0=turnOf(bm,ref);
     sound(1);const f=$("flash");f.classList.remove("on");void f.offsetWidth;f.classList.add("on");
     /* 画面と同じ向きにしたときの大きさ。縦横の比が違うときは、画面と同じ比の真ん中を使う */
     const fw=r0%180?bm.height:bm.width,fh=r0%180?bm.width:bm.height,k=Math.min(fw/cw,fh/ch),vw=cw*k,vh=ch*k,ox=(fw-vw)/2,oy=(fh-vh)/2;
@@ -465,11 +497,11 @@ async function shoot(s){
       g.translate(fw/2,fh/2);g.rotate(r0*Math.PI/180);g.drawImage(bm,-bm.width/2,-bm.height/2);
       const t=document.createElement("canvas"),q=300/Math.max(c.width,c.height);t.width=Math.round(c.width*q);t.height=Math.round(c.height*q);const tg=t.getContext("2d");tg.imageSmoothingQuality="high";tg.drawImage(c,0,0,t.width,t.height);
       const o={side,w:c.width,h:c.height,blob:await toJpeg(c,.88),thumb:await toJpeg(t,.75)};c.width=t.width=0;return o};
-    const two=[await cut(A,fl?"L":"R"),await cut(B,fl?"R":"L")];bm.close();
+    const two=one?[await cut([Z.x0,Z.y0,Z.x1,Z.y1],"S")]:[await cut(A,fl?"L":"R"),await cut(B,fl?"R":"L")];bm.close();
     await saveShot(book,rt??nextShot,two,rt!==null);
     if(run!==camRun)return;
     if(rt!==null){toast("撮り直しました");go("book/"+book.id);return}
-    nextShot++;count+=2;lastSig=now;turned=false;cells.fill(0);prev=null;stillAt=0;quiet=performance.now()+350;msgUntil=performance.now()+1200;status(`撮りました（${count}ページ）`,true);
+    nextShot++;count+=two.length;if((mode==="single")===one)lastSig=now;lastFull=full;turned=false;cells.fill(0);prev=null;stillAt=0;quiet=performance.now()+350;msgUntil=performance.now()+1200;status(`撮りました（${count}ページ）`,true);
   }catch(e){console.error(e);sound(2);if(run!==camRun)return;auto=false;
     toast(e?.name==="QuotaExceededError"?"スマホの空きが足りません。ここまでの分は残っています":"撮れませんでした。もう一度お試しください")}
   finally{if(run===camRun){busy=false;buttons()}}
