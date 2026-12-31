@@ -350,12 +350,12 @@ async function startCam(rt){
     const tr=st.getVideoTracks()[0];cap=window.ImageCapture?new ImageCapture(tr):null;
     tr.onended=()=>{if(run===camRun)camError("カメラが止まりました。","もう一度開く")};
     if(tr.getCapabilities?.().focusMode?.includes("continuous"))tr.applyConstraints({advanced:[{focusMode:"continuous"}]}).catch(()=>{});
-    sized();resetWatch();timer=setInterval(watch,120);keepAwake();
+    sized();resetWatch();if(cap)warmUp();timer=setInterval(watch,100);keepAwake();
   }catch(e){if(run!==camRun)return;
     camError(e.name==="NotAllowedError"?"カメラを使う許可がありません。\nアドレス欄の左の印を押し、「カメラ」を許可してください。":e.name==="NotFoundError"||e.name==="NoCam"?"使えるカメラが見つかりません。\nスマホの Chrome で開いてください。":"カメラを開けませんでした。\nほかのカメラのアプリを閉じて、もう一度お試しください。","もう一度開く")}
 }
 function camError(msg,btn){auto=false;buttons();status("");const c=$("camerr");c.textContent=msg;const b=mk("button","cb",btn);b.onclick=()=>startCam(retake);c.append(b);show(c,true)}
-function stopCam(){camRun++;clearInterval(timer);stream?.getTracks().forEach(t=>{t.onended=null;t.stop()});stream=cap=null;video.srcObject=null;camW=camH=0;wake?.release?.().catch(()=>{});wake=null}
+function stopCam(){camRun++;dropCount();clearInterval(timer);stream?.getTracks().forEach(t=>{t.onended=null;t.stop()});stream=cap=null;video.srcObject=null;camW=camH=0;wake?.release?.().catch(()=>{});wake=null}
 async function keepAwake(){try{wake=await navigator.wakeLock?.request("screen")}catch{}}
 document.addEventListener("visibilitychange",()=>{if($("cam").hidden)return;if(document.visibilityState==="visible"){if(!stream||stream.getVideoTracks()[0]?.readyState==="ended")startCam(retake);else{keepAwake();resetWatch()}}});
 function sized(){if(!video.videoWidth||(video.videoWidth===camW&&video.videoHeight===camH))return;
@@ -424,9 +424,17 @@ const MOVE=14,      /* 明るさがこれ以上変わった点を「動いた」
       SAME=.01;    /* 前に撮った絵との違いがこれより少なければ同じページ */
 const sm=document.createElement("canvas");sm.width=GW*K;sm.height=GH*K;const sg=sm.getContext("2d",{willReadFrequently:true});
 let from=null,lastFull=null,fresh=true,told=0,prev=null,lastSig=null,cells=null,turned=true,stillAt=0,quiet=0,msgUntil=0;
-function resetWatch(){prev=null;cells=new Uint8Array(CW*CH);turned=true;fresh=true;stillAt=0;tick(0);quiet=performance.now()+500}
+function resetWatch(){dropCount();prev=null;cells=new Uint8Array(CW*CH);turned=true;fresh=true;stillAt=0;quiet=performance.now()+500}
 /* 画面の真ん中に 1→2→3 を出す（0で消す）。本を見ていても分かるよう小さく音も鳴らす */
 function tick(n){if(n===told)return;told=n;const c=$("count");show(c,n>0);if(!n)return;c.textContent=n;c.style.transform=`rotate(${S.rot}deg)`;sound(3)}
+/* 「1・2・3・カシャ」を同じ間隔で鳴らす。カメラは頼んでから撮れるまで時間がかかるので、
+   前回までにかかった時間 lag の分だけ先に頼み、4拍目ちょうどに音を鳴らす */
+let C=null,noDrop=false,lag=Math.min(2000,+localStorage.hon_scan_lag||700);
+function startCount(from){const beat=(PACES[pace][1]-250)/3,c=C={from,due:performance.now()+beat*3,fired:false,bad:0,t:[]};tick(1);
+  const at=(ms,f)=>c.t.push(setTimeout(()=>{if(C===c)f()},ms));
+  at(beat,()=>tick(2));at(beat*2,()=>tick(3));at(Math.max(0,beat*3-lag),()=>{c.fired=true;shoot(c)})}
+function dropCount(){if(C){C.t.forEach(clearTimeout);C=null}tick(0)}
+const spread=v=>{let m=0,q=0;for(const x of v){m+=x;q+=x*x}m/=v.length;return Math.sqrt(q/v.length-m*m)};
 function sig(full){const W=GW*K,H=GH*K;full?sg.drawImage(video,0,0,W,H):sg.drawImage(video,S.x0*camW,S.y0*camH,(S.x1-S.x0)*camW,(S.y1-S.y0)*camH,0,0,W,H);
   const d=sg.getImageData(0,0,W,H).data,t=new Uint32Array(GW*GH),g=new Uint8Array(GW*GH);
   for(let y=0,i=0;y<H;y++)for(let x=0;x<W;x++,i+=4)t[(y/K|0)*GW+(x/K|0)]+=d[i]*77+d[i+1]*150+d[i+2]*29;
@@ -439,8 +447,11 @@ function diff(a,b,mark,T=MOVE){const N=a.length,st=v=>{let m=0,q=0;for(let i=0;i
   const p=run(1,md),q=run(k,ma-mb*k),r=q.n<p.n?q:p;
   if(mark)r.per.forEach((v,i)=>{if(v>1)mark[i]=1});return r.n/N}
 function watch(){
-  if(!stream||!camW||busy||video.readyState<2)return;const now=performance.now();
-  if(framing||!auto||retake!==null)tick(0);
+  if(!stream||!camW||video.readyState<2)return;const now=performance.now();
+  if(busy){ /* 頼んだあと音が鳴るまでに手が入ったら、その写真は使わず数え直す。撮影中に画面が真っ暗になる端末があるので、暗いだけの絵は無視する */
+    if(C?.fired&&!noDrop){const s=sig();if(spread(s)<spread(C.from)*.4||diff(s,C.from)<=SHAKE)C.bad=0;else if(++C.bad>=2){dropCount();noDrop=true;stillAt=0;prev=null;status("動いています…")}}
+    else if(!C&&!turned&&now>=quiet){const s=sig();if(prev)diff(s,prev,cells);prev=s} /* 保存している間にめくられても見落とさない */
+    return}
   if(framing)return status(mode==="single"?"黄色い枠をページに合わせます":"黄色い枠を本に、点線をとじ目に合わせます");
   if(retake!==null)return status("撮り直し：丸いボタンで撮ります");
   if(!auto)return status(`${count}ページ・丸いボタンで撮ります`);
@@ -451,30 +462,33 @@ function watch(){
   if(!prev){prev=s;return}
   const d=diff(s,prev,cells);prev=s;
   if(!turned&&cells.reduce((a,b)=>a+b,0)/cells.length>=TURN)turned=true;
-  if(d>(turned&&stillAt?SHAKE:STILL)){stillAt=0;tick(0);if(now>msgUntil)status("動いています…");return}
+  if(d>(turned&&stillAt?SHAKE:STILL)){stillAt=0;dropCount();if(now>msgUntil)status("動いています…");return}
   /* 数え始めの絵とも比べる。手がゆっくり入ってきたときも数え直すため */
-  if(turned&&stillAt&&diff(s,from)>SHAKE){stillAt=0;tick(0);return}
+  if(turned&&stillAt&&diff(s,from)>SHAKE){stillAt=0;dropCount();return}
   if(!stillAt){stillAt=now;from=s}
   const t=now-stillAt;
   if(!turned){if(t>2500)cells.fill(0);if(now>msgUntil)status(`${count}ページ・めくってください`);return}
-  if(t<250)return;
-  if(!told&&lastSig&&diff(s,lastSig,null,6)<SAME){turned=false;cells.fill(0);return}
-  const P=PACES[pace][1];
-  if(t<P){status("そのまま…",true);tick(Math.min(3,1+Math.floor((t-250)/(P-250)*3)));return}
-  if(d>STILL&&t<P+1500)return; /* 撮る瞬間に少し揺れていたら、おさまるまで待つ */
-  tick(0);shoot(s);
+  if(C||t<250)return;
+  if(lastSig&&diff(s,lastSig,null,6)<SAME){turned=false;cells.fill(0);return}
+  status("そのまま…",true);startCount(s);
 }
 
 /* ----- 撮る → 向きをそろえる → 左右に分ける → 保存 ----- */
 const timeout=(p,ms)=>Promise.race([p,new Promise((_,ng)=>setTimeout(()=>ng(new Error("timeout")),ms))]);
-let photoOpt,photoBad=0;
-async function grab(){
+let photoOpt=null,photoBad=0;
+async function warmUp(){photoOpt=null;try{const c=await timeout(cap.getPhotoCapabilities(),3000);if(c.imageWidth?.max&&c.imageHeight?.max)photoOpt={imageWidth:Math.min(4096,c.imageWidth.max),imageHeight:Math.min(3072,c.imageHeight.max)}}catch{}}
+/* onShot は写真が撮れた瞬間（絵に直す前）に呼ぶ。false が返ったら、その写真は使わない */
+async function grab(onShot){
+  let told=false;const t0=performance.now();
   if(cap?.takePhoto&&photoBad<2)try{
-    if(photoOpt===undefined){photoOpt=null;try{const c=await timeout(cap.getPhotoCapabilities(),2000);if(c.imageWidth?.max&&c.imageHeight?.max)photoOpt={imageWidth:Math.min(4096,c.imageWidth.max),imageHeight:Math.min(3072,c.imageHeight.max)}}catch{}}
     const b=await timeout(photoOpt?cap.takePhoto(photoOpt).catch(()=>{photoOpt=null;return cap.takePhoto()}):cap.takePhoto(),6000);
+    lag=Math.min(2000,lag*.5+(performance.now()-t0)*.5);localStorage.hon_scan_lag=Math.round(lag);
+    told=true;if(!await onShot())return null;
     const bm=await createImageBitmap(b);if(Math.max(bm.width,bm.height)>=Math.max(camW,camH)*.9){photoBad=0;return bm}bm.close();photoBad++;
   }catch{photoBad++}
-  return createImageBitmap(video);
+  if(photoBad>=2)lag=60;
+  if(told)return createImageBitmap(video);
+  const bm=await createImageBitmap(video);if(await onShot())return bm;bm.close();return null;
 }
 /* スマホを真下に向けると写真の向きが画面とずれることがある。直前の画面と見比べて合う向きを選ぶ */
 function turnOf(bm,ref){const c=document.createElement("canvas");c.width=64;c.height=64;const g=c.getContext("2d",{willReadFrequently:true});
@@ -482,12 +496,16 @@ function turnOf(bm,ref){const c=document.createElement("canvas");c.width=64;c.he
   g.drawImage(ref,0,0,64,64);const base=gray();const land=camW>=camH,flip=(bm.width>=bm.height)!==land;let best=0,bs=-9;
   for(const r of flip?[90,270]:[0,180]){g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,64,64);g.translate(32,32);g.rotate(r*Math.PI/180);g.drawImage(bm,-32,-32,64,64);const o=gray();let s=r===180?-.1:0;for(let i=0;i<4096;i++)s+=o[i]*base[i];if(s>bs){bs=s;best=r}}
   return best}
-async function shoot(s){
-  if(busy||!stream||framing)return;busy=true;tick(0);const one=mode==="single",run=camRun,book=cur,rt=retake,Z={...S},vt=vert(),fl=firstIsLeft(),cw=camW,ch=camH;$("shutter").disabled=true;status("撮っています");
+async function shoot(c){
+  if(busy||!stream||framing)return;if(!c)dropCount();busy=true;const one=mode==="single",run=camRun,book=cur,rt=retake,Z={...S},vt=vert(),fl=firstIsLeft(),cw=camW,ch=camH;$("shutter").disabled=true;
   try{
     const ref=document.createElement("canvas");ref.width=ref.height=64;ref.getContext("2d").drawImage(video,0,0,64,64);
-    const now=s||sig(),full=sig(true);const bm=await grab();const r0=turnOf(bm,ref);
-    sound(1);const f=$("flash");f.classList.remove("on");void f.offsetWidth;f.classList.add("on");
+    const now=sig(),full=sig(true);
+    const bm=await grab(async()=>{if(c){const w=c.due-performance.now();if(w>0)await new Promise(k=>setTimeout(k,w));if(C!==c)return false;C=null}
+    tick(0);sound(1);status("撮りました",true);
+      lastSig=now;lastFull=full;turned=false;fresh=false;cells.fill(0);prev=null;stillAt=0;quiet=performance.now()+300;const f=$("flash");f.classList.remove("on");void f.offsetWidth;f.classList.add("on");return true});
+    if(!bm)return;
+    const r0=turnOf(bm,ref);noDrop=false;
     /* 画面と同じ向きにしたときの大きさ。縦横の比が違うときは、画面と同じ比の真ん中を使う */
     const fw=r0%180?bm.height:bm.width,fh=r0%180?bm.width:bm.height,k=Math.min(fw/cw,fh/ch),vw=cw*k,vh=ch*k,ox=(fw-vw)/2,oy=(fh-vh)/2;
     const lap=.006,A=vt?[Z.x0,Z.y0,Z.mid+lap,Z.y1]:[Z.x0,Z.y0,Z.x1,Z.mid+lap],B=vt?[Z.mid-lap,Z.y0,Z.x1,Z.y1]:[Z.x0,Z.mid-lap,Z.x1,Z.y1];
@@ -501,8 +519,8 @@ async function shoot(s){
     await saveShot(book,rt??nextShot,two,rt!==null);
     if(run!==camRun)return;
     if(rt!==null){toast("撮り直しました");go("book/"+book.id);return}
-    nextShot++;count+=two.length;if((mode==="single")===one)lastSig=now;lastFull=full;turned=false;cells.fill(0);prev=null;stillAt=0;quiet=performance.now()+350;msgUntil=performance.now()+1200;status(`撮りました（${count}ページ）`,true);
-  }catch(e){console.error(e);sound(2);if(run!==camRun)return;auto=false;
+    nextShot++;count+=two.length;msgUntil=performance.now()+1200;status(`撮りました（${count}ページ）`,true);
+  }catch(e){console.error(e);dropCount();sound(2);if(run!==camRun)return;auto=false;
     toast(e?.name==="QuotaExceededError"?"スマホの空きが足りません。ここまでの分は残っています":"撮れませんでした。もう一度お試しください")}
   finally{if(run===camRun){busy=false;buttons()}}
 }
