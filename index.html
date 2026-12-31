@@ -1,0 +1,482 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>本スキャン</title>
+<meta name="description" content="見開きの本を撮って、1冊のPDFにするアプリ">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#24405c">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,450;9..144,560&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --paper:#f6f3ec; --card:#fff; --raised:#fbfaf6; --ink:#1a1c1e; --soft:#65635c; --faint:#8b887f;
+  --line:#e5e1d6; --accent:#24405c; --accent-strong:#182d42; --accent-soft:#e3eaf1; --on-accent:#fff;
+  --panel:#24405c; --on-panel:#fff; --panel-soft:rgba(255,255,255,.8); --danger:#a3402f;
+  --shadow:0 1px 2px rgba(23,20,10,.04),0 8px 24px rgba(23,20,10,.05);
+  --cam-bg:#0d0f11; --cam-ink:#fff; --cam-soft:rgba(255,255,255,.72); --cam-btn:rgba(255,255,255,.14);
+  --cam-line:rgba(255,255,255,.3); --guide:#ffd166; --ok:#5fd39a;
+}
+@media (prefers-color-scheme:dark){:root{
+  --paper:#131415; --card:#1c1e20; --raised:#222528; --ink:#f0efe9; --soft:#aaa79e; --faint:#85827a;
+  --line:#32353a; --accent:#8fb8de; --accent-strong:#abcbea; --accent-soft:#22313f; --on-accent:#10202f;
+  --panel:#1b3046; --danger:#e58e78; --shadow:0 1px 2px rgba(0,0,0,.3),0 8px 24px rgba(0,0,0,.35);
+}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--paper);color:var(--ink);font-family:"Manrope","Hiragino Kaku Gothic ProN","Noto Sans JP","Yu Gothic",sans-serif;line-height:1.6;-webkit-font-smoothing:antialiased}
+.page{max-width:760px;margin:0 auto;padding:max(20px,env(safe-area-inset-top)) 16px 60px}
+header.top{position:relative;overflow:hidden;background:var(--panel);color:var(--on-panel);border-radius:18px;padding:20px 22px 54px}
+header.top::after{content:"";position:absolute;width:130px;height:130px;border-radius:50%;background:rgba(255,255,255,.08);top:-50px;right:-40px}
+h1,h2,.num{font-family:"Fraunces","Hiragino Mincho ProN","Noto Serif JP","Yu Mincho",serif;font-weight:560}
+h1{font-size:26px;margin:0;line-height:1.35;overflow-wrap:anywhere}
+h2{font-size:18px;margin:0 0 12px}
+.num{font-variant-numeric:tabular-nums}
+.sub{margin:4px 0 0;font-size:14px;color:var(--panel-soft)}
+.back{display:inline-block;color:var(--on-panel);background:none;border:0;padding:6px 10px 6px 0;font:600 14px inherit;font-family:inherit;cursor:pointer;margin-bottom:4px;position:relative;z-index:1}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow);padding:18px;margin-bottom:16px;position:relative}
+header.top + .card{margin-top:-34px}
+label.f{display:block;font-size:13px;font-weight:600;color:var(--soft);margin:0 0 6px}
+input[type=text]{width:100%;font:500 16px inherit;font-family:inherit;padding:12px;border:1.5px solid var(--line);border-radius:10px;background:var(--raised);color:var(--ink)}
+input[type=text]:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.btn{display:block;width:100%;min-height:48px;padding:12px 16px;border-radius:12px;border:1.5px solid var(--line);background:var(--card);color:var(--ink);font:700 15px inherit;font-family:inherit;cursor:pointer;transition:background .15s,border-color .15s}
+.btn:hover{border-color:var(--faint)}
+.btn.main{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.btn.main:hover{background:var(--accent-strong)}
+.btn.danger{color:var(--danger)}
+.btn:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.row{display:flex;gap:10px}.row>*{flex:1;min-width:0}
+.stack>*+*{margin-top:12px}
+.seg{display:flex;border:1.5px solid var(--line);border-radius:12px;overflow:hidden;background:var(--raised)}
+.seg button{flex:1;min-height:48px;border:0;background:none;color:var(--soft);font:600 14px inherit;font-family:inherit;line-height:1.35;padding:8px;cursor:pointer;transition:background .15s}
+.seg button[aria-pressed=true]{background:var(--accent);color:var(--on-accent)}
+.note{font-size:13px;color:var(--soft);margin:0}
+.bookrow{display:grid;grid-template-columns:44px 1fr 84px;gap:12px;align-items:center;width:100%;text-align:left;background:none;border:0;border-top:1px solid var(--line);padding:12px 0;color:inherit;font:inherit;cursor:pointer}
+.bookrow img,.bookrow .ph{width:44px;height:58px;object-fit:cover;border-radius:5px;border:1px solid var(--line);background:var(--raised);display:block}
+.bookrow b{display:block;overflow-wrap:anywhere;line-height:1.4}
+.bookrow small{color:var(--soft);font-size:13px}
+.bookrow .num{text-align:right;font-size:17px}
+.bhead{display:grid;grid-template-columns:44px 1fr 84px;gap:12px;font-size:12px;color:var(--faint);font-weight:600;padding-bottom:6px}
+.bhead span:last-child{text-align:right}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:10px}
+.thumb{border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--raised);padding:0;cursor:pointer;color:var(--soft);font:600 12px inherit;transition:border-color .15s}
+.thumb:hover{border-color:var(--accent)}
+.thumb img{width:100%;aspect-ratio:3/4;object-fit:contain;display:block;background:var(--raised)}
+.thumb span{display:block;padding:3px 0 5px}
+progress{width:100%;height:10px;accent-color:var(--accent)}
+/* 撮影画面 */
+#cam{position:fixed;inset:0;background:var(--cam-bg);color:var(--cam-ink);display:flex;flex-direction:column;z-index:10;user-select:none;-webkit-user-select:none}
+#stage{flex:1;position:relative;overflow:hidden;min-height:0;min-width:0}
+#video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#ov{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+#flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none}
+#flash.on{animation:fl .3s}@keyframes fl{from{opacity:.75}to{opacity:0}}
+#status{position:absolute;left:50%;top:max(12px,env(safe-area-inset-top));transform:translateX(-50%);background:rgba(0,0,0,.68);padding:7px 16px;border-radius:99px;font-weight:700;font-size:15px;width:max-content;max-width:92%;text-align:center;pointer-events:none}
+#status.ok{color:var(--ok)}
+.bar{padding:10px 12px max(12px,env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:10px}
+.bar .tools,.bar .shoot{display:flex;gap:8px;align-items:center;justify-content:space-between}
+.cb{flex:1;min-height:46px;padding:6px 8px;border:1px solid var(--cam-line);border-radius:12px;background:var(--cam-btn);color:var(--cam-ink);font:600 13px inherit;font-family:inherit;line-height:1.3;cursor:pointer}
+.cb[aria-pressed=true]{background:var(--guide);border-color:var(--guide);color:#1a1c1e}
+#shutter{flex:none;width:72px;height:72px;border-radius:50%;border:5px solid var(--cam-ink);background:var(--cam-btn);cursor:pointer}
+#shutter:active{background:var(--cam-ink)}#shutter:disabled{opacity:.35}
+#camerr{position:absolute;inset:0;display:grid;place-content:center;text-align:center;padding:28px;background:var(--cam-bg);gap:14px;white-space:pre-line}
+@media (orientation:landscape) and (max-height:600px){
+  #cam{flex-direction:row}.bar{width:236px;flex:none;justify-content:center;padding:12px max(12px,env(safe-area-inset-right)) 12px 12px}
+  .bar .tools{flex-wrap:wrap}.bar .tools .cb{flex:1 1 45%}
+}
+/* 1ページ表示 */
+#viewer{position:fixed;inset:0;background:var(--cam-bg);color:var(--cam-ink);z-index:9;display:flex;flex-direction:column}
+#viewer .img{flex:1;min-height:0;overflow:auto;display:grid;place-items:center}
+#viewer img{max-width:100%;max-height:100%;object-fit:contain}
+#viewer .img.zoom{display:block}#viewer .img.zoom img{max-width:none;max-height:none;width:260%}
+dialog{border:1px solid var(--line);border-radius:18px;background:var(--card);color:var(--ink);padding:22px;max-width:min(420px,90vw)}
+dialog::backdrop{background:rgba(0,0,0,.5)}
+dialog p{margin:0 0 18px;white-space:pre-line}
+#toast{position:fixed;left:50%;bottom:max(24px,env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:var(--paper);border-radius:12px;padding:10px 16px;z-index:30;display:flex;gap:14px;align-items:center;font-size:14px;width:max-content;max-width:92vw}
+#toast button{background:none;border:0;color:inherit;font:700 14px inherit;text-decoration:underline;padding:8px 0;cursor:pointer;white-space:nowrap}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation-duration:.01ms!important}}
+</style>
+</head>
+<body>
+
+<main class="page" id="home" hidden>
+  <header class="top"><h1>本スキャン</h1><p class="sub" id="homeSub"></p></header>
+  <section class="card stack">
+    <div><label class="f" for="newTitle">本の名前</label><input type="text" id="newTitle" placeholder="例：加賀市の歴史" autocomplete="off"></div>
+    <div><span class="f" style="display:block;font-size:13px;font-weight:600;color:var(--soft);margin-bottom:6px">読む順番</span>
+      <div class="seg" id="newDir"><button data-v="rtl" aria-pressed="true">縦書き<br>右ページから</button><button data-v="ltr" aria-pressed="false">横書き<br>左ページから</button></div></div>
+    <button class="btn main" id="newBtn">撮影をはじめる</button>
+  </section>
+  <section class="card" id="listCard"><h2>撮った本</h2><div class="bhead"><span></span><span>名前</span><span>ページ</span></div><div id="bookList"></div></section>
+</main>
+
+<main class="page" id="book" hidden>
+  <header class="top"><button class="back" id="bkBack">‹ 本の一覧</button><h1 id="bkTitle"></h1><p class="sub" id="bkSub"></p></header>
+  <section class="card stack">
+    <button class="btn main" id="bkCam">続きを撮る</button>
+    <div class="row"><button class="btn" id="bkPdf">PDFにする</button><button class="btn" id="bkEdit">名前・順番</button></div>
+    <div id="editBox" class="stack" hidden>
+      <div><label class="f" for="edTitle">本の名前</label><input type="text" id="edTitle" autocomplete="off"></div>
+      <div class="seg" id="edDir"><button data-v="rtl">縦書き<br>右ページから</button><button data-v="ltr">横書き<br>左ページから</button></div>
+      <button class="btn danger" id="bkDel">この本をスマホから消す</button>
+    </div>
+    <div id="pdfBox" class="stack" hidden></div>
+  </section>
+  <section class="card"><h2>ページ一覧</h2><p class="note" id="gridNote"></p><div class="grid" id="grid"></div></section>
+</main>
+
+<div id="viewer" hidden>
+  <div class="img" id="vWrap"><img id="vImg" alt=""></div>
+  <div class="bar">
+    <div class="tools"><button class="cb" id="vPrev">‹ 前</button><span class="num" id="vNo" style="flex:1;text-align:center"></span><button class="cb" id="vNext">次 ›</button></div>
+    <div class="tools"><button class="cb" id="vRetake">見開きを撮り直す</button><button class="cb" id="vDel">このページを消す</button><button class="cb" id="vClose">閉じる</button></div>
+  </div>
+</div>
+
+<div id="cam" hidden>
+  <div id="stage">
+    <video id="video" playsinline muted autoplay></video>
+    <svg id="ov" aria-hidden="true"></svg>
+    <div id="flash"></div>
+    <div id="status" role="status"></div>
+    <div id="camerr" hidden></div>
+  </div>
+  <div class="bar">
+    <div class="tools">
+      <button class="cb" id="cFrame" aria-pressed="false">枠を合わせる</button>
+      <button class="cb" id="cRot">本の向き</button>
+      <button class="cb" id="cPace"></button>
+    </div>
+    <div class="shoot">
+      <button class="cb" id="cAuto" aria-pressed="false">自動</button>
+      <button id="shutter" aria-label="撮る"></button>
+      <button class="cb" id="cDone">終わる</button>
+    </div>
+  </div>
+</div>
+
+<dialog id="dlg"><p id="dlgMsg"></p><div class="row"><button class="btn" id="dlgNo">やめる</button><button class="btn danger" id="dlgYes"></button></div></dialog>
+<div id="toast" role="status" hidden><span></span><button hidden>元に戻す</button></div>
+
+<script>
+"use strict";
+const $=id=>document.getElementById(id), show=(el,on)=>{el.hidden=!on};
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+
+/* ===== 保管（スマホの中の IndexedDB） ===== */
+let dbp;
+function db(){return dbp||(dbp=new Promise((ok,ng)=>{const r=indexedDB.open("hon_scan",1);
+  r.onupgradeneeded=()=>{r.result.createObjectStore("books",{keyPath:"id"});r.result.createObjectStore("pages",{keyPath:"id"}).createIndex("book","book")};
+  r.onsuccess=()=>ok(r.result);r.onerror=()=>ng(r.error)}))}
+async function tx(stores,mode,fn){const d=await db();return new Promise((ok,ng)=>{const t=d.transaction(stores,mode);let r;
+  t.oncomplete=()=>ok(r&&"result" in r?r.result:undefined);t.onerror=t.onabort=()=>ng(t.error||new Error("保存に失敗しました"));r=fn(t)})}
+const getBooks=()=>tx(["books"],"readonly",t=>t.objectStore("books").getAll());
+const getBook=id=>tx(["books"],"readonly",t=>t.objectStore("books").get(id));
+const putBook=b=>tx(["books"],"readwrite",t=>t.objectStore("books").put(b));
+const rawPages=id=>tx(["pages"],"readonly",t=>t.objectStore("pages").index("book").getAll(id));
+/* 並び順は「何枚目の撮影か」と「右か左か」から毎回決める。だから順番はあとから変えられる */
+async function getPages(b){const first=b.dir==="rtl"?"R":"L";
+  return (await rawPages(b.id)).sort((x,y)=>x.shot-y.shot||(x.side===first?-1:1))}
+/* 見開き1回分をまとめて保存。撮り直しは、新しい2枚が入ったときだけ古い2枚が消える */
+const saveShot=(book,shot,pages,replace)=>tx(["pages","books"],"readwrite",t=>{const s=t.objectStore("pages");
+  const add=()=>{pages.forEach(p=>s.put({id:uid(),book:book.id,shot,...p}));book.updated=Date.now();t.objectStore("books").put(book)};
+  if(!replace)return void add();
+  const q=s.index("book").openCursor(IDBKeyRange.only(book.id));
+  q.onsuccess=()=>{const c=q.result;if(c){if(c.value.shot===shot)c.delete();c.continue()}else add()}});
+
+/* ===== 小道具 ===== */
+let toastT;function toast(msg,undo){const t=$("toast"),b=t.querySelector("button");t.firstChild.textContent=msg;show(b,!!undo);
+  b.onclick=()=>{show(t,false);undo()};show(t,true);clearTimeout(toastT);toastT=setTimeout(()=>show(t,false),undo?7000:3500)}
+function ask(msg,yes){return new Promise(ok=>{$("dlgMsg").textContent=msg;$("dlgYes").textContent=yes;const d=$("dlg");let a=false;
+  $("dlgYes").onclick=()=>{a=true;d.close()};$("dlgNo").onclick=()=>d.close();d.onclose=()=>ok(a);d.showModal();$("dlgNo").focus()})}
+let urls=[];const url=b=>{const u=URL.createObjectURL(b);urls.push(u);return u};
+const freeUrls=()=>{urls.forEach(URL.revokeObjectURL);urls=[]};
+function seg(el,v,cb){[...el.children].forEach(b=>{b.setAttribute("aria-pressed",b.dataset.v===v);
+  b.onclick=()=>{[...el.children].forEach(x=>x.setAttribute("aria-pressed",x===b));cb(b.dataset.v)}})}
+const MB=n=>(n/1048576).toFixed(n<10485760?1:0)+"MB";
+
+/* ===== 画面の切り替え（戻るボタンが効くように # を使う） ===== */
+let cur=null,pages=[];
+const go=h=>{location.hash=h};
+async function route(){
+  const [v,id,arg]=location.hash.slice(1).split("/");
+  if(v!=="cam")stopCam();
+  freeUrls();show($("viewer"),false);
+  cur=id?await getBook(id):null;
+  const view=cur&&(v==="book"||v==="cam")?v:"home";
+  show($("home"),view==="home");show($("book"),view==="book");show($("cam"),view==="cam");
+  if(view==="home")await drawHome();
+  if(view==="book"){show($("editBox"),false);show($("pdfBox"),false);await drawBook()}
+  if(view==="cam")await startCam(arg===undefined?null:+arg);
+}
+addEventListener("hashchange",route);
+
+/* ===== 本の一覧 ===== */
+let newDir="rtl";
+async function drawHome(){
+  seg($("newDir"),newDir,v=>newDir=v);
+  const bs=(await getBooks()).sort((a,b)=>b.updated-a.updated);
+  $("homeSub").textContent=bs.length?`${bs.length}冊をこのスマホに保管中`:"見開きで撮って、1冊のPDFに";
+  show($("listCard"),bs.length>0);
+  const L=$("bookList");L.textContent="";
+  for(const b of bs){const ps=await getPages(b),r=document.createElement("button");r.className="bookrow";
+    const im=document.createElement(ps[0]?"img":"span");if(ps[0]){im.src=url(ps[0].blob);im.alt=""}else im.className="ph";
+    const m=document.createElement("span"),t=document.createElement("b"),s=document.createElement("small");t.textContent=b.title;
+    s.textContent=new Date(b.updated).toLocaleDateString("ja-JP")+"・"+MB(ps.reduce((a,p)=>a+p.blob.size,0));m.append(t,s);
+    const n=document.createElement("span");n.className="num";n.textContent=ps.length;
+    r.append(im,m,n);r.onclick=()=>go("book/"+b.id);L.append(r)}
+}
+$("newBtn").onclick=async()=>{const d=new Date();
+  const b={id:uid(),title:$("newTitle").value.trim()||`本 ${d.getMonth()+1}月${d.getDate()}日 ${d.getHours()}時${String(d.getMinutes()).padStart(2,"0")}分`,dir:newDir,updated:Date.now()};
+  await putBook(b);$("newTitle").value="";navigator.storage?.persist?.();
+  history.replaceState(null,"","#book/"+b.id);go("cam/"+b.id)};
+
+/* ===== 1冊の画面 ===== */
+async function drawBook(){
+  pages=await getPages(cur);
+  $("bkTitle").textContent=cur.title;
+  $("bkSub").textContent=`${pages.length}ページ・${cur.dir==="rtl"?"縦書き（右から）":"横書き（左から）"}`;
+  $("bkCam").textContent=pages.length?"続きを撮る":"撮影をはじめる";$("bkPdf").disabled=!pages.length;
+  $("gridNote").textContent=pages.length?"":"まだ1ページも撮っていません。";
+  const g=$("grid");g.textContent="";
+  pages.forEach((p,i)=>{const b=document.createElement("button"),im=document.createElement("img"),s=document.createElement("span");
+    b.className="thumb";im.loading="lazy";im.src=url(p.thumb||p.blob);im.alt=`${i+1}ページ目`;s.className="num";s.textContent=i+1;b.append(im,s);b.onclick=()=>openV(i);g.append(b)});
+}
+$("bkBack").onclick=()=>go("");
+$("bkCam").onclick=()=>go("cam/"+cur.id);
+$("bkEdit").onclick=()=>{const on=$("editBox").hidden;show($("editBox"),on);show($("pdfBox"),false);if(!on)return;
+  $("edTitle").value=cur.title;seg($("edDir"),cur.dir,async v=>{cur.dir=v;await putBook(cur);freeUrls();await drawBook();toast("読む順番を変えました")})};
+$("edTitle").onchange=async()=>{cur.title=$("edTitle").value.trim()||cur.title;await putBook(cur);$("bkTitle").textContent=cur.title;toast("名前を変えました")};
+$("bkDel").onclick=async()=>{
+  if(!await ask(`「${cur.title}」の${pages.length}ページを、このスマホから消します。元に戻せません。\nドライブへ送ったPDFは消えません。`,"消す"))return;
+  const ids=pages.map(p=>p.id),b=cur.id;
+  await tx(["pages","books"],"readwrite",t=>{ids.forEach(i=>t.objectStore("pages").delete(i));t.objectStore("books").delete(b)});go("")};
+
+/* ===== 1ページ表示 ===== */
+let vi=0,vu;
+function openV(i){vi=i;const p=pages[i];if(vu)URL.revokeObjectURL(vu);vu=URL.createObjectURL(p.blob);$("vImg").src=vu;$("vImg").alt=`${i+1}ページ目`;
+  $("vNo").textContent=`${i+1} / ${pages.length}`;$("vPrev").disabled=i===0;$("vNext").disabled=i===pages.length-1;$("vWrap").classList.remove("zoom");show($("viewer"),true)}
+$("vImg").onclick=()=>$("vWrap").classList.toggle("zoom");
+$("vPrev").onclick=()=>openV(vi-1);$("vNext").onclick=()=>openV(vi+1);$("vClose").onclick=()=>show($("viewer"),false);
+$("vRetake").onclick=()=>go(`cam/${cur.id}/${pages[vi].shot}`);
+$("vDel").onclick=async()=>{const p=pages[vi];
+  await tx(["pages"],"readwrite",t=>t.objectStore("pages").delete(p.id));freeUrls();await drawBook();show($("pdfBox"),false);
+  pages.length?openV(Math.min(vi,pages.length-1)):show($("viewer"),false);
+  const book=cur.id;toast("1ページ消しました",async()=>{await tx(["pages"],"readwrite",t=>t.objectStore("pages").put(p));
+    if(cur?.id===book&&!$("book").hidden){show($("viewer"),false);freeUrls();await drawBook()}})};
+
+/* ===== PDF ===== */
+/* 写真（JPEG）をそのまま並べたPDFを作る。写真は読み込まず参照だけなので、300ページでも軽い */
+function makePdf(ps,book,title){
+  const enc=new TextEncoder(),parts=[],off=[];let pos=0;
+  const put=x=>{const b=typeof x==="string"?enc.encode(x):x;parts.push(b);pos+=b.size??b.length};
+  const obj=(n,s)=>{off[n]=pos;put(`${n} 0 obj\n${s}\nendobj\n`)};
+  const hex="FEFF"+[...Array(title.length).keys()].map(i=>title.charCodeAt(i).toString(16).padStart(4,"0")).join("").toUpperCase();
+  put("%PDF-1.4\n");put(new Uint8Array([37,226,227,207,211,10]));
+  obj(1,`<</Type/Catalog/Pages 2 0 R/ViewerPreferences<</Direction/${book.dir==="rtl"?"R2L":"L2R"}>>>>`);
+  obj(2,`<</Type/Pages/Count ${ps.length}/Kids[${ps.map((_,i)=>`${4+i*3} 0 R`).join(" ")}]>>`);
+  obj(3,`<</Title<${hex}>/Producer(hon-scan)>>`);
+  ps.forEach((p,i)=>{const n=4+i*3,H=595,W=+(H*p.w/p.h).toFixed(2),c=`q ${W} 0 0 ${H} 0 0 cm /I Do Q`;
+    obj(n,`<</Type/Page/Parent 2 0 R/MediaBox[0 0 ${W} ${H}]/Contents ${n+1} 0 R/Resources<</XObject<</I ${n+2} 0 R>>>>>>`);
+    obj(n+1,`<</Length ${c.length}>>stream\n${c}\nendstream`);
+    off[n+2]=pos;put(`${n+2} 0 obj\n<</Type/XObject/Subtype/Image/Width ${p.w}/Height ${p.h}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ${p.blob.size}>>stream\n`);put(p.blob);put("\nendstream\nendobj\n")});
+  const x=pos,N=off.length;
+  put(`xref\n0 ${N}\n0000000000 65535 f \n`+off.slice(1).map(o=>String(o).padStart(10,"0")+" 00000 n \n").join("")+`trailer\n<</Size ${N}/Root 1 0 R/Info 3 0 R>>\nstartxref\n${x}\n%%EOF\n`);
+  return new Blob(parts,{type:"application/pdf"});
+}
+/* Chromeの共有は1回あたりの大きさに上限があるため、送る用は45MBごとに分ける */
+const SHARE_MAX=45*1048576;
+function volumes(ps){const v=[[]];let s=0;for(const p of ps){if(s+p.blob.size>SHARE_MAX&&v.at(-1).length){v.push([]);s=0}v.at(-1).push(p);s+=p.blob.size+600}return v}
+async function smaller(ps,onP){const out=[];for(let i=0;i<ps.length;i++){const p=ps[i],bm=await createImageBitmap(p.blob),k=Math.min(1,1800/Math.max(p.w,p.h));
+    const c=document.createElement("canvas");c.width=Math.round(p.w*k);c.height=Math.round(p.h*k);const g=c.getContext("2d");g.imageSmoothingQuality="high";g.drawImage(bm,0,0,c.width,c.height);bm.close();
+    out.push({w:c.width,h:c.height,blob:await toJpeg(c,.72)});c.width=0;onP(i+1)}return out}
+const safeName=s=>s.replace(/[\\/:*?"<>|\u0000-\u001f]/g,"_").slice(0,80)||"本";
+let quality="full";
+$("bkPdf").onclick=()=>{show($("editBox"),false);const on=$("pdfBox").hidden;show($("pdfBox"),on);if(on)drawPdf()};
+const mk=(tag,cls,txt)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(txt)e.textContent=txt;return e};
+let pdfRun=0;
+async function drawPdf(){
+  const run=++pdfRun,box=$("pdfBox");box.textContent="";
+  const s=mk("div","seg");for(const [v,t,u] of [["full","きれい","文字の読み取り向き"],["small","軽い","読むだけなら十分"]]){const b=mk("button");b.dataset.v=v;b.append(t,document.createElement("br"),u);s.append(b)}
+  box.append(s);seg(s,quality,v=>{quality=v;drawPdf()});
+  let ps=pages;const book=cur;
+  if(quality==="small"){const pr=mk("progress"),n=mk("p","note","軽くしています…");pr.max=ps.length;pr.value=0;box.append(n,pr);
+    try{ps=await smaller(ps,i=>{if(run!==pdfRun)throw 0;pr.value=i})}catch(e){if(run===pdfRun)n.textContent="うまく作れませんでした。「きれい」でお試しください。";return}
+    if(run!==pdfRun)return;pr.remove();n.remove()}
+  const name=safeName(book.title),whole=makePdf(ps,book,book.title),vs=volumes(ps);
+  const canShare=f=>{try{return !!navigator.canShare?.({files:[f]})}catch{return false}};
+  const files=vs.map((v,i)=>{const t=vs.length>1?`${name}_${i+1}`:name;return new File([vs.length>1?makePdf(v,book,t):whole],t+".pdf",{type:"application/pdf"})});
+  if(canShare(files[0]))files.forEach((f,i)=>{const b=mk("button","btn main",files.length>1?`ドライブへ送る（${i+1}／${files.length}・${MB(f.size)}）`:`ドライブへ送る（${MB(f.size)}）`);
+    b.onclick=async()=>{try{await navigator.share({files:[f],title:f.name});b.textContent="送る画面を開きました（もう一度送る）"}
+      catch(e){if(e.name!=="AbortError")toast("送れませんでした。「スマホに保存」をお使いください")}};box.append(b)});
+  const a=mk("button","btn",`スマホに保存（1冊まとめて・${MB(whole.size)}）`);
+  a.onclick=()=>{const l=document.createElement("a"),u=URL.createObjectURL(whole);l.href=u;l.download=name+".pdf";l.click();setTimeout(()=>URL.revokeObjectURL(u),120000);toast("ダウンロードに保存します")};
+  box.append(a,mk("p","note",files.length>1?"大きい本は、一度に送れる大きさに分けています。1つのファイルのまま送りたいときは、スマホに保存してから、ドライブのアプリの「＋」→「アップロード」で選びます。":"「ドライブへ送る」を押したら、一覧から「ドライブ」を選びます。"));
+}
+
+/* ===== 撮影 ===== */
+const DEF={rot:null,x0:.04,x1:.96,y0:.04,y1:.96,mid:.5};
+const setKey=()=>"hon_scan_"+(camW>=camH?"yoko":"tate");
+const PACES=[["ふつう",900],["ゆっくり",1600],["はやい",500]];
+let stream=null,cap=null,camW=0,camH=0,S={...DEF},retake=null,busy=false,auto=false,framing=false,pace=+(localStorage.hon_scan_pace||0)%3,timer=0,wake=null,camRun=0,count=0,nextShot=1,ac;
+const video=$("video");
+const toJpeg=(c,q)=>new Promise((ok,ng)=>c.toBlob(b=>b?ok(b):ng(new Error("画像にできませんでした")),"image/jpeg",q));
+function status(t,ok){const s=$("status");if(s.textContent!==t)s.textContent=t;s.classList.toggle("ok",!!ok)}
+async function startCam(rt){
+  stopCam();const run=++camRun;retake=Number.isFinite(rt)?rt:null;busy=false;auto=retake===null&&localStorage.hon_scan_auto!=="0";framing=false;
+  show($("camerr"),false);status("カメラを準備しています");buttons();
+  const ps=await getPages(cur);count=ps.length;nextShot=ps.reduce((m,p)=>Math.max(m,p.shot),0)+1;
+  try{
+    if(!navigator.mediaDevices?.getUserMedia)throw Object.assign(new Error,{name:"NoCam"});
+    const st=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"environment"},width:{ideal:2560},height:{ideal:1920},aspectRatio:{ideal:4/3}}});
+    if(run!==camRun||$("cam").hidden){st.getTracks().forEach(t=>t.stop());return}
+    stream=st;video.srcObject=st;await video.play().catch(()=>{});
+    const tr=st.getVideoTracks()[0];cap=window.ImageCapture?new ImageCapture(tr):null;
+    tr.onended=()=>{if(run===camRun)camError("カメラが止まりました。","もう一度開く")};
+    if(tr.getCapabilities?.().focusMode?.includes("continuous"))tr.applyConstraints({advanced:[{focusMode:"continuous"}]}).catch(()=>{});
+    sized();resetWatch();timer=setInterval(watch,120);keepAwake();
+  }catch(e){if(run!==camRun)return;
+    camError(e.name==="NotAllowedError"?"カメラを使う許可がありません。\nアドレス欄の左の印を押し、「カメラ」を許可してください。":e.name==="NotFoundError"||e.name==="NoCam"?"使えるカメラが見つかりません。\nスマホの Chrome で開いてください。":"カメラを開けませんでした。\nほかのカメラのアプリを閉じて、もう一度お試しください。","もう一度開く")}
+}
+function camError(msg,btn){auto=false;buttons();status("");const c=$("camerr");c.textContent=msg;const b=mk("button","cb",btn);b.onclick=()=>startCam(retake);c.append(b);show(c,true)}
+function stopCam(){camRun++;clearInterval(timer);stream?.getTracks().forEach(t=>{t.onended=null;t.stop()});stream=cap=null;video.srcObject=null;camW=camH=0;wake?.release?.().catch(()=>{});wake=null}
+async function keepAwake(){try{wake=await navigator.wakeLock?.request("screen")}catch{}}
+document.addEventListener("visibilitychange",()=>{if($("cam").hidden)return;if(document.visibilityState==="visible"){if(!stream||stream.getVideoTracks()[0]?.readyState==="ended")startCam(retake);else{keepAwake();resetWatch()}}});
+function sized(){if(!video.videoWidth||(video.videoWidth===camW&&video.videoHeight===camH))return;
+  camW=video.videoWidth;camH=video.videoHeight;
+  let sv={};try{sv=JSON.parse(localStorage[setKey()]||"{}")}catch{}
+  S={...DEF,...sv};if(S.rot===null)S.rot=camW>=camH?0:90;drawOv();resetWatch()}
+video.addEventListener("resize",sized);video.addEventListener("loadedmetadata",sized);addEventListener("resize",()=>drawOv());
+const saveS=()=>{localStorage[setKey()]=JSON.stringify(S)};
+
+/* 画面に重ねる枠。rot は「本の上側が画面のどちらを向くか」（0上・90右・180下・270左） */
+const vert=()=>S.rot%180===0; /* とじ目が画面で縦線か */
+const firstIsLeft=()=>S.rot===0||S.rot===90; /* 画面の左（または上）半分が本の左ページか */
+function box(){const r=$("stage").getBoundingClientRect(),k=Math.min(r.width/camW,r.height/camH),w=camW*k,h=camH*k;return{x:(r.width-w)/2,y:(r.height-h)/2,w,h,W:r.width,H:r.height}}
+function drawOv(){const o=$("ov");o.textContent="";if(!camW)return;const b=box();o.setAttribute("viewBox",`0 0 ${b.W} ${b.H}`);
+  const css=getComputedStyle(document.documentElement).getPropertyValue("--guide");
+  const el=(n,a,t)=>{const e=document.createElementNS("http://www.w3.org/2000/svg",n);for(const k in a)e.setAttribute(k,a[k]);if(t)e.textContent=t;o.append(e);return e};
+  const X=v=>b.x+v*b.w,Y=v=>b.y+v*b.h,x0=X(S.x0),x1=X(S.x1),y0=Y(S.y0),y1=Y(S.y1);
+  el("path",{d:`M0 0H${b.W}V${b.H}H0ZM${x0} ${y0}V${y1}H${x1}V${y0}Z`,fill:"rgba(0,0,0,.45)"});
+  el("rect",{x:x0,y:y0,width:x1-x0,height:y1-y0,fill:"none",stroke:css,"stroke-width":2});
+  const m=vert()?X(S.mid):Y(S.mid);
+  el("line",{...(vert()?{x1:m,x2:m,y1:y0,y2:y1}:{x1:x0,x2:x1,y1:m,y2:m}),stroke:css,"stroke-width":2,"stroke-dasharray":"9 7"});
+  const tx=(x,y,t)=>{const r=(S.rot===90?90:S.rot===270?-90:S.rot);el("text",{x,y,fill:css,"font-size":14,"font-weight":700,"text-anchor":"middle","dominant-baseline":"middle",transform:`rotate(${r} ${x} ${y})`,style:"paint-order:stroke;stroke:rgba(0,0,0,.7);stroke-width:4px"},t)};
+  const cx=(x0+x1)/2,cy=(y0+y1)/2,a=firstIsLeft()?"左ページ":"右ページ",z=firstIsLeft()?"右ページ":"左ページ";
+  if(vert()){tx((x0+m)/2,cy,a);tx((m+x1)/2,cy,z)}else{tx(cx,(y0+m)/2,a);tx(cx,(m+y1)/2,z)}
+  const T={0:[cx,y0+20],90:[x1-20,cy],180:[cx,y1-20],270:[x0+20,cy]}[S.rot];tx(...T,"▲ 本の上");
+  if(framing){const h=(x,y)=>el("circle",{cx:x,cy:y,r:13,fill:css,stroke:"#1a1c1e","stroke-width":2});h(x0,cy);h(x1,cy);h(cx,y0);h(cx,y1);vert()?h(m,y1-(y1-y0)*.22):h(x0+(x1-x0)*.22,m)}
+}
+let drag=null;
+$("ov").onpointerdown=e=>{if(!framing||!camW)return;const b=box(),r=$("stage").getBoundingClientRect(),px=(e.clientX-r.left-b.x)/b.w,py=(e.clientY-r.top-b.y)/b.h;
+  const c=[["x0",Math.abs(px-S.x0)*b.w],["x1",Math.abs(px-S.x1)*b.w],["y0",Math.abs(py-S.y0)*b.h],["y1",Math.abs(py-S.y1)*b.h],["mid",vert()?Math.abs(px-S.mid)*b.w:Math.abs(py-S.mid)*b.h]].sort((p,q)=>p[1]-q[1])[0];
+  if(c[1]<44){drag=c[0];$("ov").setPointerCapture(e.pointerId)}};
+$("ov").onpointermove=e=>{if(!drag)return;const b=box(),r=$("stage").getBoundingClientRect(),px=(e.clientX-r.left-b.x)/b.w,py=(e.clientY-r.top-b.y)/b.h,cl=(v,a,z)=>Math.min(z,Math.max(a,v)),G=.12;
+  const lo=vert()?"x":"y";
+  if(drag==="mid")S.mid=cl(vert()?px:py,S[lo+"0"]+G,S[lo+"1"]-G);
+  else{const ax=drag[0],v=ax==="x"?px:py,g=ax===lo,a=drag[1]==="0";S[drag]=a?cl(v,0,g?S.mid-G:S[ax+"1"]-.2):cl(v,g?S.mid+G:S[ax+"0"]+.2,1)}
+  drawOv()};
+$("ov").onpointerup=$("ov").onpointercancel=()=>{if(drag){drag=null;saveS();resetWatch()}};
+
+function buttons(){$("cAuto").setAttribute("aria-pressed",auto);$("cAuto").textContent=auto?"自動 入":"自動 切";$("cPace").textContent="待つ時間\n"+PACES[pace][0];$("cPace").style.whiteSpace="pre-line";
+  $("cFrame").setAttribute("aria-pressed",framing);$("cFrame").textContent=framing?"これで決まり":"枠を合わせる";show($("cAuto").parentNode,true);$("cAuto").disabled=retake!==null;$("shutter").disabled=framing;$("cDone").textContent=retake!==null?"やめる":"終わる"}
+$("cAuto").onclick=()=>{auto=!auto;localStorage.hon_scan_auto=auto?"1":"0";sound(0);resetWatch();buttons()};
+$("cPace").onclick=()=>{pace=(pace+1)%3;localStorage.hon_scan_pace=pace;buttons()};
+$("cFrame").onclick=()=>{framing=!framing;resetWatch();buttons();drawOv()};
+$("cRot").onclick=()=>{const o=vert();S.rot=(S.rot+90)%360;if(o!==vert())S.mid=vert()?(S.x0+S.x1)/2:(S.y0+S.y1)/2;saveS();drawOv()};
+$("cDone").onclick=()=>go("book/"+cur.id);
+$("shutter").onclick=()=>{sound(0);shoot()};
+
+function sound(kind){try{ac=ac||new AudioContext();if(ac.state==="suspended")ac.resume();if(!kind)return;const t=ac.currentTime;
+  if(kind===1){for(const d of [0,.07]){const n=ac.createBufferSource(),b=ac.createBuffer(1,ac.sampleRate*.04,ac.sampleRate),a=b.getChannelData(0);for(let i=0;i<a.length;i++)a[i]=(Math.random()*2-1)*(1-i/a.length)**3;n.buffer=b;const g=ac.createGain();g.gain.value=.7;n.connect(g).connect(ac.destination);n.start(t+d)}}
+  else{const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=220;g.gain.value=.25;o.connect(g).connect(ac.destination);o.start(t);o.stop(t+.35)}}catch{}}
+document.addEventListener("pointerdown",()=>sound(0),{once:true});
+
+/* ----- 自動シャッター：めくる動きがあった → 手が止まった → 前のページと違う → 撮る ----- */
+const GW=128,GH=96,CW=16,CH=12;
+const MOVE=14,      /* 明るさがこれ以上変わった点を「動いた」とみなす */
+      STILL=.012,   /* 動いた点がこの割合より少なければ「止まっている」 */
+      TURN=.25,     /* 枠の中のこの割合以上が一度でも動いたら「めくった」 */
+      SAME=.006;    /* 前に撮った絵との違いがこれより少なければ同じページ */
+const sm=document.createElement("canvas");sm.width=GW;sm.height=GH;const sg=sm.getContext("2d",{willReadFrequently:true});
+let prev=null,lastSig=null,cells=null,turned=true,stillAt=0,quiet=0,msgUntil=0;
+function resetWatch(){prev=null;cells=new Uint8Array(CW*CH);turned=true;stillAt=0;quiet=performance.now()+500}
+function sig(){sg.drawImage(video,S.x0*camW,S.y0*camH,(S.x1-S.x0)*camW,(S.y1-S.y0)*camH,0,0,GW,GH);const d=sg.getImageData(0,0,GW,GH).data,g=new Uint8Array(GW*GH);
+  for(let i=0;i<g.length;i++)g[i]=(d[i*4]*77+d[i*4+1]*150+d[i*4+2]*29)>>8;return g}
+/* 部屋の明るさやカメラの自動調整で全体が明るく（暗く）なった分は、2通りの方法で差し引き、違いが少ないほうを採る */
+function diff(a,b,mark){const N=a.length,st=v=>{let m=0,q=0;for(let i=0;i<N;i++){m+=v[i];q+=v[i]*v[i]}m/=N;return[m,Math.sqrt(q/N-m*m)||1]};
+  const h=new Uint32Array(511);for(let i=0;i<N;i++)h[a[i]-b[i]+255]++;let c=0,md=0;while((c+=h[md])<N/2)md++;md-=255;
+  const [ma,sa]=st(a),[mb,sb]=st(b),k=Math.min(1.8,Math.max(.55,sa/sb));
+  const run=(g,o)=>{let n=0;const per=new Uint16Array(CW*CH);for(let i=0;i<N;i++)if(Math.abs(a[i]-b[i]*g-o)>MOVE){n++;per[((i/GW|0)*CH/GH|0)*CW+((i%GW)*CW/GW|0)]++}return{n,per}};
+  const p=run(1,md),q=run(k,ma-mb*k),r=q.n<p.n?q:p;
+  if(mark)r.per.forEach((v,i)=>{if(v>6)mark[i]=1});return r.n/N}
+function watch(){
+  if(!stream||!camW||busy||video.readyState<2)return;const now=performance.now();
+  if(framing)return status("黄色い枠を本に、点線をとじ目に合わせます");
+  if(retake!==null)return status("撮り直し：丸いボタンで撮ります");
+  if(!auto)return status(`${count}ページ・丸いボタンで撮ります`);
+  if(now<quiet)return;
+  const s=sig();if(!prev){prev=s;return}
+  const d=diff(s,prev,cells);prev=s;
+  if(!turned&&cells.reduce((a,b)=>a+b,0)/cells.length>=TURN)turned=true;
+  if(d>STILL){stillAt=0;if(now>msgUntil)status("動いています…");return}
+  if(!stillAt)stillAt=now;
+  if(!turned){if(now-stillAt>2500)cells.fill(0);if(now>msgUntil)status(`${count}ページ・めくってください`);return}
+  if(now-stillAt<PACES[pace][1]){if(now>msgUntil)status("そのまま…",true);return}
+  if(lastSig&&diff(s,lastSig)<SAME){turned=false;cells.fill(0);return}
+  shoot(s);
+}
+
+/* ----- 撮る → 向きをそろえる → 左右に分ける → 保存 ----- */
+const timeout=(p,ms)=>Promise.race([p,new Promise((_,ng)=>setTimeout(()=>ng(new Error("timeout")),ms))]);
+let photoOpt,photoBad=0;
+async function grab(){
+  if(cap?.takePhoto&&photoBad<2)try{
+    if(photoOpt===undefined){photoOpt=null;try{const c=await timeout(cap.getPhotoCapabilities(),2000);if(c.imageWidth?.max&&c.imageHeight?.max)photoOpt={imageWidth:Math.min(4096,c.imageWidth.max),imageHeight:Math.min(3072,c.imageHeight.max)}}catch{}}
+    const b=await timeout(photoOpt?cap.takePhoto(photoOpt).catch(()=>{photoOpt=null;return cap.takePhoto()}):cap.takePhoto(),6000);
+    const bm=await createImageBitmap(b);if(Math.max(bm.width,bm.height)>=Math.max(camW,camH)*.9){photoBad=0;return bm}bm.close();photoBad++;
+  }catch{photoBad++}
+  return createImageBitmap(video);
+}
+/* スマホを真下に向けると写真の向きが画面とずれることがある。直前の画面と見比べて合う向きを選ぶ */
+function turnOf(bm,ref){const c=document.createElement("canvas");c.width=64;c.height=64;const g=c.getContext("2d",{willReadFrequently:true});
+  const gray=()=>{const d=g.getImageData(0,0,64,64).data,o=new Float32Array(4096);let m=0;for(let i=0;i<4096;i++)m+=o[i]=d[i*4]+d[i*4+1]+d[i*4+2];m/=4096;let q=0;for(let i=0;i<4096;i++){o[i]-=m;q+=o[i]*o[i]}q=Math.sqrt(q)||1;return o.map(v=>v/q)};
+  g.drawImage(ref,0,0,64,64);const base=gray();const land=camW>=camH,flip=(bm.width>=bm.height)!==land;let best=0,bs=-9;
+  for(const r of flip?[90,270]:[0,180]){g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,64,64);g.translate(32,32);g.rotate(r*Math.PI/180);g.drawImage(bm,-32,-32,64,64);const o=gray();let s=r===180?-.1:0;for(let i=0;i<4096;i++)s+=o[i]*base[i];if(s>bs){bs=s;best=r}}
+  return best}
+async function shoot(s){
+  if(busy||!stream||framing)return;busy=true;const run=camRun,book=cur,rt=retake,Z={...S},vt=vert(),fl=firstIsLeft(),cw=camW,ch=camH;$("shutter").disabled=true;status("撮っています");
+  try{
+    const ref=document.createElement("canvas");ref.width=ref.height=64;ref.getContext("2d").drawImage(video,0,0,64,64);
+    const now=s||sig();const bm=await grab();const r0=turnOf(bm,ref);
+    sound(1);const f=$("flash");f.classList.remove("on");void f.offsetWidth;f.classList.add("on");
+    /* 画面と同じ向きにしたときの大きさ。縦横の比が違うときは、画面と同じ比の真ん中を使う */
+    const fw=r0%180?bm.height:bm.width,fh=r0%180?bm.width:bm.height,k=Math.min(fw/cw,fh/ch),vw=cw*k,vh=ch*k,ox=(fw-vw)/2,oy=(fh-vh)/2;
+    const lap=.006,A=vt?[Z.x0,Z.y0,Z.mid+lap,Z.y1]:[Z.x0,Z.y0,Z.x1,Z.mid+lap],B=vt?[Z.mid-lap,Z.y0,Z.x1,Z.y1]:[Z.x0,Z.mid-lap,Z.x1,Z.y1];
+    const cut=async(a,side)=>{const x=ox+a[0]*vw,y=oy+a[1]*vh,w=Math.round((a[2]-a[0])*vw),h=Math.round((a[3]-a[1])*vh),c=document.createElement("canvas");
+      c.width=vt?w:h;c.height=vt?h:w;const g=c.getContext("2d");
+      g.translate(c.width/2,c.height/2);g.rotate(-Z.rot*Math.PI/180);g.translate(-w/2,-h/2);g.translate(-x,-y); /* ここから画面の向きの座標 */
+      g.translate(fw/2,fh/2);g.rotate(r0*Math.PI/180);g.drawImage(bm,-bm.width/2,-bm.height/2);
+      const t=document.createElement("canvas"),q=300/Math.max(c.width,c.height);t.width=Math.round(c.width*q);t.height=Math.round(c.height*q);const tg=t.getContext("2d");tg.imageSmoothingQuality="high";tg.drawImage(c,0,0,t.width,t.height);
+      const o={side,w:c.width,h:c.height,blob:await toJpeg(c,.88),thumb:await toJpeg(t,.75)};c.width=t.width=0;return o};
+    const two=[await cut(A,fl?"L":"R"),await cut(B,fl?"R":"L")];bm.close();
+    await saveShot(book,rt??nextShot,two,rt!==null);
+    if(run!==camRun)return;
+    if(rt!==null){toast("撮り直しました");go("book/"+book.id);return}
+    nextShot++;count+=2;lastSig=now;turned=false;cells.fill(0);prev=null;stillAt=0;quiet=performance.now()+350;msgUntil=performance.now()+1200;status(`撮りました（${count}ページ）`,true);
+  }catch(e){console.error(e);sound(2);if(run!==camRun)return;auto=false;
+    toast(e?.name==="QuotaExceededError"?"スマホの空きが足りません。ここまでの分は残っています":"撮れませんでした。もう一度お試しください")}
+  finally{if(run===camRun){busy=false;buttons()}}
+}
+
+if("serviceWorker" in navigator&&location.protocol==="https:")navigator.serviceWorker.register("sw.js").catch(()=>{});
+route().catch(e=>{console.error(e);toast("保管場所を開けませんでした。Chrome の「シークレット」以外で開いてください")});
+</script>
+</body>
+</html>
