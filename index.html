@@ -330,7 +330,7 @@ async function drawPdf(){
 /* ===== 撮影 ===== */
 const DEF={rot:null,x0:.04,x1:.96,y0:.04,y1:.96,mid:.5};
 const setKey=(m=mode)=>"hon_scan_"+(camW>=camH?"yoko":"tate")+(m==="single"?"_1":"");
-const PACES=[["ふつう 2.5秒",2500],["ゆっくり 4秒",4000],["はやい 1.5秒",1500]];
+const PACES=[["ふつう 1.4秒",1400],["ゆっくり 2.5秒",2500],["はやい 1秒",1000]];
 let mode="spread"; /* spread＝見開き / single＝1ページ */
 let stream=null,cap=null,camW=0,camH=0,S={...DEF},retake=null,busy=false,auto=false,framing=false,pace=+(localStorage.hon_scan_pace||0)%3,timer=0,wake=null,camRun=0,count=0,nextShot=1,ac;
 const video=$("video");
@@ -415,61 +415,74 @@ function sound(kind){try{ac=ac||new AudioContext();if(ac.state==="suspended")ac.
   else{const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=220;g.gain.value=.25;o.connect(g).connect(ac.destination);o.start(t);o.stop(t+.35)}}catch{}}
 document.addEventListener("pointerdown",()=>sound(0),{once:true});
 
-/* ----- 自動シャッター：めくる動きがあった → 手が止まった → 前のページと違う → 撮る ----- */
-const GW=48,GH=36,K=8,CW=16,CH=12; /* 8×8点の平均をとって粗く比べる。細かい文字の揺れに反応しないため */
-const MOVE=14,      /* 明るさがこれ以上変わった点を「動いた」とみなす */
-      STILL=.01,    /* 動いた点がこの割合より少なければ「止まっている」 */
-      SHAKE=.02,    /* 数えている間は、これより小さい動き（手の震えなど）なら数え直さない */
-      TURN=.25,     /* 枠の中のこの割合以上が一度でも動いたら「めくった」 */
-      SAME=.01;    /* 前に撮った絵との違いがこれより少なければ同じページ */
-const sm=document.createElement("canvas");sm.width=GW*K;sm.height=GH*K;const sg=sm.getContext("2d",{willReadFrequently:true});
-let from=null,lastFull=null,fresh=true,told=0,prev=null,lastSig=null,cells=null,turned=true,stillAt=0,quiet=0,msgUntil=0;
-function resetWatch(){dropCount();prev=null;cells=new Uint8Array(CW*CH);turned=true;fresh=true;stillAt=0;quiet=performance.now()+500}
+/* ----- 自動シャッター：めくられた → だいたい落ち着いた → 1・2・3・カシャ -----
+   手持ちの揺れに強くするため、明るさの差ではなく「文字の模様が同じか」で比べる。
+   画面を 12×9 のマスに分け、揺れの分だけ位置を合わせてから、模様が変わったマスの割合（0〜1）を出す。
+   実測：手持ちで大きく揺れても 0〜0.02、手を添えると 0.05〜0.12、次のページは 0.15 以上、めくっている最中は 0.2〜0.4 */
+const CALM=.08,   /* 直前の絵との違いがこれ以下なら「落ち着いている」 */
+      CALM_MS=200,/* 落ち着きがこれだけ続いたら数え始める */
+      BREAK=.16,  /* 数えている間は、これ以上変わったとき（めくったとき）だけ数え直す */
+      NEXT=.13,   /* 前に撮ったページとこれ以上違えば、次のページ */
+      SWEEP=.25,  /* めくっている最中と言い切れる違い */
+      SAME=.05;   /* これより違わなければ同じページ */
+const FW=192,FH=144,QW=48,QH=36,BL=16;
+const sm=document.createElement("canvas");sm.width=FW*2;sm.height=FH*2;const sg=sm.getContext("2d",{willReadFrequently:true});
+let prev=null,lastSig=null,lastFull=null,fresh=true,told=0,turned=true,hot=0,swept=0,calmAt=0,quiet=0,msgUntil=0;
+function resetWatch(){dropCount();prev=null;turned=true;fresh=true;hot=swept=calmAt=0;quiet=performance.now()+400}
 /* 画面の真ん中に 1→2→3 を出す（0で消す）。本を見ていても分かるよう小さく音も鳴らす */
 function tick(n){if(n===told)return;told=n;const c=$("count");show(c,n>0);if(!n)return;c.textContent=n;c.style.transform=`rotate(${S.rot}deg)`;sound(3)}
 /* 「1・2・3・カシャ」を同じ間隔で鳴らす。カメラは頼んでから撮れるまで時間がかかるので、
    前回までにかかった時間 lag の分だけ先に頼み、4拍目ちょうどに音を鳴らす */
 let C=null,noDrop=false,lag=Math.min(2000,+localStorage.hon_scan_lag||700);
-function startCount(from){const beat=(PACES[pace][1]-250)/3,c=C={from,due:performance.now()+beat*3,fired:false,bad:0,t:[]};tick(1);
+function startCount(from){const beat=PACES[pace][1]/3,c=C={from,due:performance.now()+beat*3,fired:false,bad:0,t:[]};tick(1);
   const at=(ms,f)=>c.t.push(setTimeout(()=>{if(C===c)f()},ms));
   at(beat,()=>tick(2));at(beat*2,()=>tick(3));at(Math.max(0,beat*3-lag),()=>{c.fired=true;shoot(c)})}
 function dropCount(){if(C){C.t.forEach(clearTimeout);C=null}tick(0)}
-const spread=v=>{let m=0,q=0;for(const x of v){m+=x;q+=x*x}m/=v.length;return Math.sqrt(q/v.length-m*m)};
-function sig(full){const W=GW*K,H=GH*K;full?sg.drawImage(video,0,0,W,H):sg.drawImage(video,S.x0*camW,S.y0*camH,(S.x1-S.x0)*camW,(S.y1-S.y0)*camH,0,0,W,H);
-  const d=sg.getImageData(0,0,W,H).data,t=new Uint32Array(GW*GH),g=new Uint8Array(GW*GH);
-  for(let y=0,i=0;y<H;y++)for(let x=0;x<W;x++,i+=4)t[(y/K|0)*GW+(x/K|0)]+=d[i]*77+d[i+1]*150+d[i+2]*29;
-  for(let i=0;i<g.length;i++)g[i]=t[i]/(256*K*K);return g}
-/* 部屋の明るさやカメラの自動調整で全体が明るく（暗く）なった分は、2通りの方法で差し引き、違いが少ないほうを採る */
-function diff(a,b,mark,T=MOVE){const N=a.length,st=v=>{let m=0,q=0;for(let i=0;i<N;i++){m+=v[i];q+=v[i]*v[i]}m/=N;return[m,Math.sqrt(q/N-m*m)||1]};
-  const h=new Uint32Array(511);for(let i=0;i<N;i++)h[a[i]-b[i]+255]++;let c=0,md=0;while((c+=h[md])<N/2)md++;md-=255;
-  const [ma,sa]=st(a),[mb,sb]=st(b),k=Math.min(1.8,Math.max(.55,sa/sb));
-  const run=(g,o)=>{let n=0;const per=new Uint16Array(CW*CH);for(let i=0;i<N;i++)if(Math.abs(a[i]-b[i]*g-o)>T){n++;per[((i/GW|0)*CH/GH|0)*CW+((i%GW)*CW/GW|0)]++}return{n,per}};
-  const p=run(1,md),q=run(k,ma-mb*k),r=q.n<p.n?q:p;
-  if(mark)r.per.forEach((v,i)=>{if(v>1)mark[i]=1});return r.n/N}
+/* いまの絵。f＝模様を比べる細かい絵、c＝位置合わせ用の粗い絵、sd＝明暗の幅（真っ暗かどうか） */
+function look(full){const W=FW*2,H=FH*2;full?sg.drawImage(video,0,0,W,H):sg.drawImage(video,S.x0*camW,S.y0*camH,(S.x1-S.x0)*camW,(S.y1-S.y0)*camH,0,0,W,H);return read()}
+function read(){const W=FW*2,H=FH*2;
+  const d=sg.getImageData(0,0,W,H).data,f=new Float32Array(FW*FH),c=new Float32Array(QW*QH);
+  for(let y=0,i=0;y<H;y++)for(let x=0;x<W;x++,i+=4)f[(y>>1)*FW+(x>>1)]+=(d[i]*77+d[i+1]*150+d[i+2]*29)/1024;
+  for(let y=0;y<FH;y++)for(let x=0;x<FW;x++)c[(y>>2)*QW+(x>>2)]+=f[y*FW+x]/16;
+  let m=0,q=0;for(const v of c){m+=v;q+=v*v}m/=c.length;return{f,c,sd:Math.sqrt(Math.max(0,q/c.length-m*m))}}
+function changed(a,b,TH){
+  let best=1e9,gx=0,gy=0; /* まず全体のずれを探す */
+  for(let dy=-4;dy<=4;dy++)for(let dx=-4;dx<=4;dx++){let m=0,q=0,n=0;for(let y=4;y<QH-4;y++)for(let x=4;x<QW-4;x++){const e=a.c[y*QW+x]-b.c[(y+dy)*QW+x+dx];m+=e;q+=e*e;n++}const v=q/n-(m/n)**2;if(v<best){best=v;gx=dx*4;gy=dy*4}}
+  let ch=0,tot=0;const N=BL*BL; /* 次にマスごとに、少しずらしながら模様の似かたを見る */
+  for(let Y=0;Y<FH;Y+=BL)for(let X=0;X<FW;X+=BL){let sa=0,qa=0;for(let y=0;y<BL;y++)for(let x=0;x<BL;x++){const v=a.f[(Y+y)*FW+X+x];sa+=v;qa+=v*v}const va=qa/N-(sa/N)**2;
+    let top=-1,vb0=0,ok=false;
+    for(let dy=-3;dy<=3;dy++)for(let dx=-3;dx<=3;dx++){const U=X+gx+dx,V=Y+gy+dy;if(U<0||V<0||U+BL>FW||V+BL>FH)continue;ok=true;let sb=0,qb=0,ab=0;
+      for(let y=0;y<BL;y++)for(let x=0;x<BL;x++){const v=b.f[(V+y)*FW+U+x];sb+=v;qb+=v*v;ab+=v*a.f[(Y+y)*FW+X+x]}
+      const vb=qb/N-(sb/N)**2,n=(ab/N-sa*sb/N/N)/Math.sqrt(Math.max(1e-6,va*vb));if(!dx&&!dy)vb0=vb;if(n>top)top=n}
+    if(!ok)continue;if(va>36){tot++;if(top<TH)ch++}else if(vb0>100){tot++;ch++}}
+  return tot<4?0:ch/tot}
+/* 前に撮ったページから変わったかを見張る。保存している間も呼ばれる */
+function follow(s,calm){if(turned||!lastSig||s.sd<lastSig.sd*.4)return;const c=changed(lastSig,s,.7);
+  hot=c>=NEXT?hot+1:0;if(c>=SWEEP)swept++;
+  if(hot>=3||(calm&&swept>=2&&c>=SAME)){turned=true;return}
+  if(calm&&c<SAME){swept=0;lastSig=s}} /* 手持ちで少しずつずれていく分は、見本のほうを合わせる */
 function watch(){
   if(!stream||!camW||video.readyState<2)return;const now=performance.now();
-  if(busy){ /* 頼んだあと音が鳴るまでに手が入ったら、その写真は使わず数え直す。撮影中に画面が真っ暗になる端末があるので、暗いだけの絵は無視する */
-    if(C?.fired&&!noDrop){const s=sig();if(spread(s)<spread(C.from)*.4||diff(s,C.from)<=SHAKE)C.bad=0;else if(++C.bad>=2){dropCount();noDrop=true;stillAt=0;prev=null;status("動いています…")}}
-    else if(!C&&!turned&&now>=quiet){const s=sig();if(prev)diff(s,prev,cells);prev=s} /* 保存している間にめくられても見落とさない */
+  if(busy){ /* 頼んだあと音が鳴るまでにめくられたら、その写真は使わず数え直す。撮影中に画面が暗くなる端末があるので、暗い絵は無視する */
+    if(C?.fired&&!noDrop){const s=look();if(s.sd<C.from.sd*.4||changed(C.from,s,.5)<BREAK)C.bad=0;else if(++C.bad>=2){dropCount();noDrop=true;calmAt=0;prev=null;status("動いています…")}}
+    else if(!C&&!turned&&now>=quiet)follow(look(),false);
     return}
   if(framing)return status(mode==="single"?"黄色い枠をページに合わせます":"黄色い枠を本に、点線をとじ目に合わせます");
   if(retake!==null)return status("撮り直し：丸いボタンで撮ります");
   if(!auto)return status(`${count}ページ・丸いボタンで撮ります`);
   if(now<quiet)return;
-  const s=sig();
+  const s=look();
+  if(C){if(changed(C.from,s,.5)<BREAK)C.bad=0;else if(++C.bad>=2){dropCount();calmAt=0;prev=s;status("動いています…")}return}
   /* 撮り方や枠を変えた直後：さっき撮ったのと同じ場面なら、めくるまで待つ */
-  if(fresh){fresh=false;if(lastFull&&diff(sig(true),lastFull,null,6)<.05)turned=false}
+  if(fresh){fresh=false;if(lastFull){turned=changed(lastFull,look(true),.7)>=NEXT;lastSig=turned?null:s}}
   if(!prev){prev=s;return}
-  const d=diff(s,prev,cells);prev=s;
-  if(!turned&&cells.reduce((a,b)=>a+b,0)/cells.length>=TURN)turned=true;
-  if(d>(turned&&stillAt?SHAKE:STILL)){stillAt=0;dropCount();if(now>msgUntil)status("動いています…");return}
-  /* 数え始めの絵とも比べる。手がゆっくり入ってきたときも数え直すため */
-  if(turned&&stillAt&&diff(s,from)>SHAKE){stillAt=0;dropCount();return}
-  if(!stillAt){stillAt=now;from=s}
-  const t=now-stillAt;
-  if(!turned){if(t>2500)cells.fill(0);if(now>msgUntil)status(`${count}ページ・めくってください`);return}
-  if(C||t<250)return;
-  if(lastSig&&diff(s,lastSig,null,6)<SAME){turned=false;cells.fill(0);return}
+  const calm=changed(prev,s,.5)<=CALM;prev=s;
+  if(!calm)calmAt=0;else if(!calmAt)calmAt=now;
+  const ok=calm&&now-calmAt>=CALM_MS;
+  follow(s,ok);
+  if(!turned){if(now>msgUntil)status(`${count}ページ・めくってください`);return}
+  if(!ok){if(now>msgUntil)status("動いています…");return}
+  if(lastSig&&changed(lastSig,s,.7)<SAME){turned=false;hot=swept=0;return}
   status("そのまま…",true);startCount(s);
 }
 
@@ -490,22 +503,22 @@ async function grab(onShot){
   if(told)return createImageBitmap(video);
   const bm=await createImageBitmap(video);if(await onShot())return bm;bm.close();return null;
 }
-/* スマホを真下に向けると写真の向きが画面とずれることがある。直前の画面と見比べて合う向きを選ぶ */
-function turnOf(bm,ref){const c=document.createElement("canvas");c.width=64;c.height=64;const g=c.getContext("2d",{willReadFrequently:true});
-  const gray=()=>{const d=g.getImageData(0,0,64,64).data,o=new Float32Array(4096);let m=0;for(let i=0;i<4096;i++)m+=o[i]=d[i*4]+d[i*4+1]+d[i*4+2];m/=4096;let q=0;for(let i=0;i<4096;i++){o[i]-=m;q+=o[i]*o[i]}q=Math.sqrt(q)||1;return o.map(v=>v/q)};
-  g.drawImage(ref,0,0,64,64);const base=gray();const land=camW>=camH,flip=(bm.width>=bm.height)!==land;let best=0,bs=-9;
-  for(const r of flip?[90,270]:[0,180]){g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,64,64);g.translate(32,32);g.rotate(r*Math.PI/180);g.drawImage(bm,-32,-32,64,64);const o=gray();let s=r===180?-.1:0;for(let i=0;i<4096;i++)s+=o[i]*base[i];if(s>bs){bs=s;best=r}}
-  return best}
+/* スマホを真下に向けると写真の向きが画面とずれることがある。直前の画面と文字の模様を見比べて合う向きを選ぶ。
+   上下逆（180）は、そのままでは合わず、逆にすればはっきり（0.1以上）よく合うときだけ */
+function turnOf(bm,full){const W=FW*2,H=FH*2,flip=(bm.width>=bm.height)!==(camW>=camH);
+  const miss=r=>{const fw=r%180?bm.height:bm.width,fh=r%180?bm.width:bm.height,k=Math.min(fw/camW,fh/camH);
+    sg.save();sg.translate(W/2,H/2);sg.scale(W/(camW*k),H/(camH*k));sg.rotate(r*Math.PI/180);sg.drawImage(bm,-bm.width/2,-bm.height/2);sg.restore();return changed(full,read(),.6)};
+  if(flip)return miss(90)<=miss(270)?90:270;
+  const a=miss(0);return a>.3&&miss(180)<a-.1?180:0}
 async function shoot(c){
   if(busy||!stream||framing)return;if(!c)dropCount();busy=true;const one=mode==="single",run=camRun,book=cur,rt=retake,Z={...S},vt=vert(),fl=firstIsLeft(),cw=camW,ch=camH;$("shutter").disabled=true;
   try{
-    const ref=document.createElement("canvas");ref.width=ref.height=64;ref.getContext("2d").drawImage(video,0,0,64,64);
-    const now=sig(),full=sig(true);
+    const now=look(),full=look(true);
     const bm=await grab(async()=>{if(c){const w=c.due-performance.now();if(w>0)await new Promise(k=>setTimeout(k,w));if(C!==c)return false;C=null}
     tick(0);sound(1);status("撮りました",true);
-      lastSig=now;lastFull=full;turned=false;fresh=false;cells.fill(0);prev=null;stillAt=0;quiet=performance.now()+300;const f=$("flash");f.classList.remove("on");void f.offsetWidth;f.classList.add("on");return true});
+      lastSig=now;lastFull=full;turned=false;fresh=false;hot=swept=calmAt=0;prev=null;quiet=performance.now()+300;const f=$("flash");f.classList.remove("on");void f.offsetWidth;f.classList.add("on");return true});
     if(!bm)return;
-    const r0=turnOf(bm,ref);noDrop=false;
+    const r0=turnOf(bm,full);noDrop=false;
     /* 画面と同じ向きにしたときの大きさ。縦横の比が違うときは、画面と同じ比の真ん中を使う */
     const fw=r0%180?bm.height:bm.width,fh=r0%180?bm.width:bm.height,k=Math.min(fw/cw,fh/ch),vw=cw*k,vh=ch*k,ox=(fw-vw)/2,oy=(fh-vh)/2;
     const lap=.006,A=vt?[Z.x0,Z.y0,Z.mid+lap,Z.y1]:[Z.x0,Z.y0,Z.x1,Z.mid+lap],B=vt?[Z.mid-lap,Z.y0,Z.x1,Z.y1]:[Z.x0,Z.mid-lap,Z.x1,Z.y1];
