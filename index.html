@@ -69,6 +69,16 @@ input[type=text]:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 
 .thumb:hover{border-color:var(--accent)}
 .thumb img{width:100%;aspect-ratio:3/4;object-fit:contain;display:block;background:var(--raised)}
 .thumb span{display:block;padding:3px 0 5px}
+/* ページを選ぶ */
+.cardhead{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}.cardhead h2{margin:0}.cardhead .btn{width:auto;min-height:44px;padding:8px 20px}
+.thumb{position:relative}
+.picking .thumb::after{content:"";position:absolute;right:6px;top:6px;width:26px;height:26px;border-radius:50%;border:2px solid var(--card);background:rgba(0,0,0,.35);box-shadow:0 0 0 1px var(--faint);color:var(--on-accent);font:700 16px/22px sans-serif;text-align:center;box-sizing:border-box}
+.picking .thumb[aria-pressed=true]{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
+.picking .thumb[aria-pressed=true]::after{content:"✓";background:var(--accent)}
+.picking .thumb[aria-pressed=true] img{opacity:.6}
+#pickBar{position:fixed;left:0;right:0;bottom:0;z-index:8;background:var(--card);border-top:1px solid var(--line);box-shadow:var(--shadow);padding:12px 16px max(12px,env(safe-area-inset-bottom))}
+#pickBar .row{max-width:728px;margin:0 auto}
+#book.picking{padding-bottom:110px}
 progress{width:100%;height:10px;accent-color:var(--accent)}
 /* 撮影画面 */
 #cam{position:fixed;inset:0;background:var(--cam-bg);color:var(--cam-ink);display:flex;flex-direction:column;z-index:10;user-select:none;-webkit-user-select:none}
@@ -133,7 +143,8 @@ dialog p{margin:0 0 18px;white-space:pre-line}
     </div>
     <div id="pdfBox" class="stack" hidden></div>
   </section>
-  <section class="card"><h2>ページ一覧</h2><p class="note" id="gridNote"></p><div class="grid" id="grid"></div></section>
+  <section class="card"><div class="cardhead"><h2>ページ一覧</h2><button class="btn" id="pickBtn">選ぶ</button></div><p class="note" id="gridNote"></p><div class="grid" id="grid"></div></section>
+  <div id="pickBar" hidden><div class="row"><button class="btn" id="pickAll">すべて選ぶ</button><button class="btn danger" id="pickDel">消す</button></div></div>
 </main>
 
 <div id="viewer" hidden>
@@ -201,7 +212,7 @@ const saveShot=(book,shot,pages,replace)=>tx(["pages","books"],"readwrite",t=>{c
 let toastT;function toast(msg,undo){const t=$("toast"),b=t.querySelector("button");t.firstChild.textContent=msg;show(b,!!undo);
   b.onclick=()=>{show(t,false);undo()};show(t,true);clearTimeout(toastT);toastT=setTimeout(()=>show(t,false),undo?7000:3500)}
 function ask(msg,yes){return new Promise(ok=>{$("dlgMsg").textContent=msg;$("dlgYes").textContent=yes;const d=$("dlg");let a=false;
-  $("dlgYes").onclick=()=>{a=true;d.close()};$("dlgNo").onclick=()=>d.close();d.onclose=()=>ok(a);d.showModal();$("dlgNo").focus()})}
+  $("dlgYes").onclick=()=>{a=true;d.close();ok(true)};$("dlgNo").onclick=()=>d.close();d.onclose=()=>ok(a);d.showModal();$("dlgNo").focus()})}
 let urls=[];const url=b=>{const u=URL.createObjectURL(b);urls.push(u);return u};
 const freeUrls=()=>{urls.forEach(URL.revokeObjectURL);urls=[]};
 function seg(el,v,cb){[...el.children].forEach(b=>{b.setAttribute("aria-pressed",b.dataset.v===v);
@@ -216,7 +227,7 @@ async function route(){
   if(v!=="cam")stopCam();
   /* 裏側の仕上げが残っていたら、終わってから開く（ページの取りこぼしを防ぐ） */
   if(jobs.size){const h=location.hash;toast("最後のページを仕上げています…");await Promise.race([settle(),new Promise(k=>setTimeout(k,25000))]);if(location.hash!==h)return}
-  freeUrls();show($("viewer"),false);
+  freeUrls();show($("viewer"),false);picked=null;
   cur=id?await getBook(id):null;
   const view=cur&&(v==="book"||v==="cam")?v:"home";
   show($("home"),view==="home");show($("book"),view==="book");show($("cam"),view==="cam");
@@ -255,8 +266,19 @@ async function drawBook(){
   $("gridNote").textContent=pages.length?"":"まだ1ページも撮っていません。";
   const g=$("grid");g.textContent="";
   pages.forEach((p,i)=>{const b=document.createElement("button"),im=document.createElement("img"),s=document.createElement("span");
-    b.className="thumb";im.loading="lazy";im.src=url(p.thumb||p.blob);im.alt=`${i+1}ページ目`;s.className="num";s.textContent=i+1;b.append(im,s);b.onclick=()=>openV(i);g.append(b)});
+    b.className="thumb";im.loading="lazy";im.src=url(p.thumb||p.blob);im.alt=`${i+1}ページ目`;s.className="num";s.textContent=i+1;b.append(im,s);b.onclick=()=>{if(!picked)return openV(i);picked.has(p.id)?picked.delete(p.id):picked.add(p.id);drawPick()};g.append(b)});
+  drawPick();
 }
+/* ページをまとめて選んで消す。picked は選んだページの番号（選んでいないときは null） */
+let picked=null;
+function drawPick(){const on=!!picked&&pages.length>0,n=on?picked.size:0;$("book").classList.toggle("picking",on);show($("pickBar"),on);show($("pickBtn"),pages.length>0);$("pickBtn").textContent=on?"やめる":"選ぶ";
+  [...$("grid").children].forEach((b,i)=>{on?b.setAttribute("aria-pressed",picked.has(pages[i].id)):b.removeAttribute("aria-pressed")});
+  $("pickAll").textContent=on&&n===pages.length?"すべて外す":"すべて選ぶ";$("pickDel").textContent=n?`${n}ページ消す`:"消す";$("pickDel").disabled=!n}
+$("pickBtn").onclick=()=>{picked=picked?null:new Set();drawPick()};
+$("pickAll").onclick=()=>{picked=new Set(picked.size===pages.length?[]:pages.map(p=>p.id));drawPick()};
+$("pickDel").onclick=async()=>{const gone=pages.filter(p=>picked?.has(p.id)),book=cur.id;if(!gone.length||!await ask(`選んだ${gone.length}ページを消します。`,"消す"))return;
+  const put=async f=>{await tx(["pages"],"readwrite",t=>{const s=t.objectStore("pages");gone.forEach(p=>f(s,p))});if(cur?.id===book&&!$("book").hidden){show($("viewer"),false);show($("pdfBox"),false);freeUrls();await drawBook()}};
+  try{picked=null;await put((s,p)=>s.delete(p.id));toast(`${gone.length}ページ消しました`,()=>put((s,p)=>s.put(p)))}catch(e){console.error(e);toast("消せませんでした。もう一度お試しください")}};
 $("bkBack").onclick=()=>go("");
 $("bkCam").onclick=()=>go("cam/"+cur.id);
 $("bkEdit").onclick=()=>{const on=$("editBox").hidden;show($("editBox"),on);show($("pdfBox"),false);if(!on)return;
