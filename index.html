@@ -377,6 +377,7 @@ async function startCam(rt){
     const tr=st.getVideoTracks()[0];cap=window.ImageCapture?new ImageCapture(tr):null;
     tr.onended=()=>{if(run===camRun)camError("カメラが止まりました。","もう一度開く")};
     if(tr.getCapabilities?.().focusMode?.includes("continuous"))tr.applyConstraints({advanced:[{focusMode:"continuous"}]}).catch(()=>{});
+    {const f=tr.getCapabilities?.().focusMode||[];afOk=f.includes("continuous")&&f.includes("single-shot");afAt=afEnd=0}
     sized();resetWatch();if(cap)warmUp();timer=setInterval(watch,100);keepAwake();
   }catch(e){if(run!==camRun)return;
     camError(e.name==="NotAllowedError"?"カメラを使う許可がありません。\nアドレス欄の左の印を押し、「カメラ」を許可してください。":e.name==="NotFoundError"||e.name==="NoCam"?"使えるカメラが見つかりません。\nスマホの Chrome で開いてください。":"カメラを開けませんでした。\nほかのカメラのアプリを閉じて、もう一度お試しください。","もう一度開く")}
@@ -439,7 +440,7 @@ $("cRot").onclick=()=>{const o=vert();S.rot=(S.rot+90)%360;if(mode==="single"){s
   else{if(o!==vert())S.mid=vert()?(S.x0+S.x1)/2:(S.y0+S.y1)/2;saveS()}drawOv();resetWatch()};
 [...$("cMode").children].forEach(b=>b.onclick=()=>{if(busy||mode===b.dataset.v)return;mode=b.dataset.v;if(camW)loadS();lastSig=null;resetWatch();buttons();drawOv()});
 $("cDone").onclick=()=>go("book/"+cur.id);
-$("shutter").onclick=()=>{sound(0);shoot()};
+$("shutter").onclick=async()=>{if(busy)return;sound(0);dropCount();const run=camRun;if(focusNow()){$("shutter").disabled=true;msgUntil=performance.now()+AF_MS;status("ピントを合わせています…",true);await new Promise(k=>setTimeout(k,AF_MS));if(run!==camRun)return;buttons()}shoot()};
 
 function sound(kind){try{ac=ac||new AudioContext();if(ac.state==="suspended")ac.resume();if(!kind)return;const t=ac.currentTime;
   if(kind===1){for(const d of [0,.07]){const n=ac.createBufferSource(),b=ac.createBuffer(1,ac.sampleRate*.04,ac.sampleRate),a=b.getChannelData(0);for(let i=0;i<a.length;i++)a[i]=(Math.random()*2-1)*(1-i/a.length)**3;n.buffer=b;const g=ac.createGain();g.gain.value=.7;n.connect(g).connect(ac.destination);n.start(t+d)}}
@@ -469,7 +470,15 @@ function tick(n){if(n===told)return;told=n;const c=$("count");show(c,n>0);if(!n)
 /* 「1・2・3・カシャ」を同じ間隔で鳴らす。カメラは頼んでから撮れるまで時間がかかるので、
    前回までにかかった時間 lag の分だけ先に頼み、4拍目ちょうどに音を鳴らす */
 let C=null,noDrop=false,lag=Math.min(2000,+localStorage.hon_scan_lag||700);
-function startCount(from){const beat=PACES[pace][1]/3,c=C={from,due:performance.now()+beat*3,fired:false,bad:0,out:0,t:[]};tick(1);
+/* 撮る直前のピント合わせ。数え始めに1回だけ合わせ直して止め、撮ったら「合わせ続ける」に戻す。使えない端末では何もしない。
+   合わせるには AF_MS かかるとみて、その間に絵がぼけても「めくった」とは数えない（afEnd） */
+const AF_MS=450;let afOk=false,afEnd=0,afAt=0;
+const afSet=m=>stream?.getVideoTracks()[0]?.applyConstraints({advanced:[{focusMode:m}]});
+function focusNow(){const now=performance.now();if(!afOk||now-afAt<3000)return false;afAt=now;afEnd=now+AF_MS;const run=camRun;afSet("single-shot").catch(()=>{if(run===camRun){afOk=false;afEnd=0;afSet("continuous")?.catch(()=>{})}});return true}
+function focusFree(){afEnd=0;if(afOk&&afAt){afAt=0;afSet("continuous")?.catch(()=>{})}}
+function startCount(from){let all=PACES[pace][1];const need=lag+AF_MS; /* 写真に時間のかかる端末では、0.4秒までなら数える間を延ばして合わせる */
+  if(need<=all+400&&focusNow()){all=Math.max(all,need);status("ピントを合わせています…",true)}
+  const beat=all/3,c=C={from,due:performance.now()+beat*3,fired:false,bad:0,out:0,t:[]};tick(1);
   const at=(ms,f)=>c.t.push(setTimeout(()=>{if(C===c)f()},ms));
   at(beat,()=>tick(2));at(beat*2,()=>tick(3));at(Math.max(0,beat*3-lag),()=>{c.fired=true;shoot(c)})}
 function dropCount(){if(C){C.t.forEach(clearTimeout);C=null}tick(0)}
@@ -621,7 +630,7 @@ function mark(s){const b=spot.box;s.box=b;s.pg=sample(s,spot.pages,s.np)}
 /* 撮り方を切り替えても比べられるよう、画面全体の絵から見開きの見本を作る */
 function markFull(s){const k=spot;spot=null;placeTwo(s,true);if(spot)mark(s);spot=k}
 /* 数えるのをやめるべきか：本が枠から外れた（3回続けて）か、めくられた（2回続けて） */
-function off(s){const why=aim(s,true);if(why){if(++C.out<3)return false;msgUntil=performance.now()+700;dropCount();status(why)}
+function off(s){const why=aim(s,true);if(performance.now()<afEnd)return false;if(why){if(++C.out<3)return false;msgUntil=performance.now()+700;dropCount();status(why)}
   else{C.out=0;const d=apart(C.from,s)??changed(C.from,s,.5)/BREAK;if(d<1.05){C.bad=0;return false}if(++C.bad<2)return false;dropCount();status("動いています…")}
   calmAt=0;prev=null;return true}
 /* 前に撮ったページから変わったかを見張る。保存している間も呼ばれる。why は本が見つからない理由（めくっている最中など） */
@@ -638,6 +647,7 @@ function watch(){
     return}
   if(framing)return status(mode==="single"?"黄色い枠をページに合わせます":"黄色い枠を本に、点線をとじ目に合わせます");
   if((retake!==null||!auto)&&mode!=="single")aim(look(),true);
+  if(now<msgUntil&&(retake!==null||!auto))return;
   if(retake!==null)return status("撮り直し：丸いボタンで撮ります");
   if(!auto)return status(`${count}ページ・丸いボタンで撮ります`);
   if(now<quiet)return;
@@ -830,7 +840,7 @@ async function shoot(c){
     const now=look(),full=look(true);
     let live=null;if(!one){place(full,true);if(spot){live=spot.pages;mark(now);mark(full)}}else{aim(now,true);markFull(full)}
     const bm=await grab(async()=>{if(c){const w=c.due-performance.now();if(w>0)await new Promise(k=>setTimeout(k,w));if(C!==c)return false;C=null}
-    tick(0);sound(1);status("撮りました",true);
+    tick(0);focusFree();sound(1);status("撮りました",true);
       lastSig=now;lastFull=full;turned=false;fresh=false;hot=swept=calmAt=0;prev=null;quiet=performance.now()+300;const f=$("flash");f.classList.remove("on");void f.offsetWidth;f.classList.add("on");return true});
     if(!bm)return;
     const r0=turnOf(bm,full);noDrop=false;
