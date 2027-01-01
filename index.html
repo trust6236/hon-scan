@@ -143,7 +143,7 @@ dialog p{margin:0 0 18px;white-space:pre-line}
     </div>
     <div id="pdfBox" class="stack" hidden></div>
   </section>
-  <section class="card"><div class="cardhead"><h2>ページ一覧</h2><button class="btn" id="pickBtn">選ぶ</button></div><p class="note" id="gridNote"></p><div class="grid" id="grid"></div></section>
+  <section class="card"><div class="cardhead"><h2>ページ一覧</h2><button class="btn" id="pickBtn">選ぶ</button></div><p class="note" id="gridNote"></p><button class="btn" id="fixBtn" style="margin-bottom:12px" hidden></button><div class="grid" id="grid"></div></section>
   <div id="pickBar" hidden><div class="row"><button class="btn" id="pickAll">すべて選ぶ</button><button class="btn danger" id="pickDel">消す</button></div></div>
 </main>
 
@@ -267,12 +267,36 @@ async function drawBook(){
   const g=$("grid");g.textContent="";
   pages.forEach((p,i)=>{const b=document.createElement("button"),im=document.createElement("img"),s=document.createElement("span");
     b.className="thumb";im.loading="lazy";im.src=url(p.thumb||p.blob);im.alt=`${i+1}ページ目`;s.className="num";s.textContent=i+1;b.append(im,s);b.onclick=()=>{if(!picked)return openV(i);picked.has(p.id)?picked.delete(p.id):picked.add(p.id);drawPick()};g.append(b)});
-  drawPick();
+  drawPick();drawFix();
 }
+/* 補正していないページ（補正ができる前に撮った分）をまとめて補正する。元の写真は raw に残すので、1ページずつ戻せる */
+let fixing=null;
+const needFix=p=>!p.raw&&!p.tried;
+function drawFix(){const n=pages.filter(needFix).length,b=$("fixBtn");show(b,!picked&&(n>0||fixing?.book===cur.id));b.disabled=!!fixing;b.textContent=fixing?.book===cur.id?`補正しています… ${fixing.done} / ${fixing.all}`:`補正していない${n}ページを補正する`}
+/* 黄色い枠でまっすぐ切っていたころの左右の絵は、少し重なっている。重なりを見つけて元の見開きに戻す。合わなければ null */
+function rejoin(a,b){if(a.height!==b.height||Math.abs(a.width-b.width)>3)return null;const H=400,w=a.width,W=Math.round(w*.07),get=(im,x)=>{const c=mkc(W,H),g=c.getContext("2d",{willReadFrequently:true});g.drawImage(im,x,0,W,a.height,0,0,W,H);const d=g.getImageData(0,0,W,H).data,o=new Float32Array(W*H);for(let i=0;i<o.length;i++)o[i]=d[i*4]*.3+d[i*4+1]*.59+d[i*4+2]*.11;return o},A=get(a,w-W),B=get(b,0);
+  let top=.9,at=0;for(let o=Math.max(4,Math.round(w*.008));o<=W;o++){let n=0,sa=0,sb=0,aa=0,bb=0,ab=0;for(let y=0;y<H;y+=2)for(let x=0;x<o;x++){const p=A[y*W+W-o+x],q=B[y*W+x];n++;sa+=p;sb+=q;aa+=p*p;bb+=q*q;ab+=p*q}const v=(ab/n-sa*sb/n/n)/Math.sqrt(Math.max(1e-6,(aa/n-(sa/n)**2)*(bb/n-(sb/n)**2)));if(v>top){top=v;at=o}}
+  if(!at)return null;const c=mkc(w+b.width-at,a.height),g=c.getContext("2d");g.drawImage(b,w-at,0);g.drawImage(a,0,0);return c}
+/* 見開きの絵から左右のページの四隅を探す（カメラ用の設定を一時的に借りて、すぐ返す） */
+function findIn(c){const k=[camW,camH,mode,S,spot];try{camW=c.width;camH=c.height;mode="spread";S={...DEF,rot:0};shape();toScreen(c,0);place(read(),true);return spot?.pages.map(p=>p.map(([x,y])=>[x*c.width,y*c.height]))||null}finally{[camW,camH,mode,S,spot]=k;shape()}}
+async function fixShot(ps){const im=[];for(const p of ps)im.push(await createImageBitmap(p.blob));const whole=i=>{const{width:w,height:h}=im[i];return[[0,0],[w,0],[w,h],[0,h]]},gut={L:"R",R:"L",S:null},out=[];
+  const l=ps.findIndex(p=>p.side==="L"),r=ps.findIndex(p=>p.side==="R");
+  if(ps.length===2&&l>=0&&r>=0){const c=rejoin(im[l],im[r]),q=c&&findIn(c);if(q){const o=(await inCrew(await createImageBitmap(c),[l,r].map((i,k)=>({side:ps[i].side,gut:gut[ps[i].side],q:q[k]})))).out;if(o){out[l]=o[0];out[r]=o[1]}}if(c)c.width=1}
+  for(let i=0;i<ps.length;i++)if(!out[i]?.raw)out[i]=(await inCrew(await createImageBitmap(im[i]),[{side:ps[i].side,gut:gut[ps[i].side],q:whole(i)}])).out?.[0];
+  im.forEach(b=>b.close());
+  return ps.map((p,i)=>{const n=out[i];return n?.raw?{...p,w:n.w,h:n.h,blob:n.blob,thumb:n.thumb,raw:{w:p.w,h:p.h,blob:p.blob}}:{...p,tried:true}})}
+$("fixBtn").onclick=async()=>{if(fixing)return;const book=cur.id,todo=pages.filter(needFix),sets=new Map();for(const p of todo)sets.set(p.shot,[...(sets.get(p.shot)||[]),p]);
+  fixing={book,done:0,all:todo.length};drawFix();let bad=0,fixed=0;const here=()=>cur?.id===book&&!$("book").hidden;
+  try{for(const ps of sets.values()){try{const ns=await fixShot(ps);await tx(["pages"],"readwrite",t=>{const s=t.objectStore("pages");ns.forEach((n,i)=>{const q=s.get(n.id);q.onsuccess=()=>{if(q.result&&!q.result.raw&&q.result.blob.size===ps[i].blob.size)s.put(n)}})});fixed+=ns.filter(n=>n.raw).length}catch(e){if(e?.name==="QuotaExceededError")throw e;console.error(e);bad+=ps.length}
+      fixing.done+=ps.length;if(here())drawFix()}
+    toast(`${fixed}ページを補正しました${bad?`（${bad}ページはできませんでした）`:""}`)}
+  catch(e){console.error(e);toast(e?.name==="QuotaExceededError"?"スマホの空きが足りません。元のページは残っています":"補正を最後までできませんでした。元のページは残っています")}
+  finally{fixing=null;if(here()){show($("viewer"),false);show($("pdfBox"),false);freeUrls();await drawBook()}}};
 /* ページをまとめて選んで消す。picked は選んだページの番号（選んでいないときは null） */
 let picked=null;
 function drawPick(){const on=!!picked&&pages.length>0,n=on?picked.size:0;$("book").classList.toggle("picking",on);show($("pickBar"),on);show($("pickBtn"),pages.length>0);$("pickBtn").textContent=on?"やめる":"選ぶ";
   [...$("grid").children].forEach((b,i)=>{on?b.setAttribute("aria-pressed",picked.has(pages[i].id)):b.removeAttribute("aria-pressed")});
+  drawFix();
   $("pickAll").textContent=on&&n===pages.length?"すべて外す":"すべて選ぶ";$("pickDel").textContent=n?`${n}ページ消す`:"消す";$("pickDel").disabled=!n}
 $("pickBtn").onclick=()=>{picked=picked?null:new Set();drawPick()};
 $("pickAll").onclick=()=>{picked=new Set(picked.size===pages.length?[]:pages.map(p=>p.id));drawPick()};
@@ -486,10 +510,10 @@ function dropCount(){if(C){C.t.forEach(clearTimeout);C=null}tick(0)}
 function look(full){const W=FW*2,H=FH*2;const[x,y,w,h]=full||mode!=="single"?[0,0,camW,camH]:[S.x0*camW,S.y0*camH,(S.x1-S.x0)*camW,(S.y1-S.y0)*camH];
   mg.drawImage(video,x,y,w,h,0,0,W*2,H*2);sg.drawImage(md,0,0,W,H);return read()}
 function read(){const W=FW*2,H=FH*2;
-  const d=sg.getImageData(0,0,W,H).data,f=new Float32Array(FW*FH),c=new Float32Array(QW*QH),u=new Float32Array(FW*FH),rgb=new Float32Array(PW*PH*3),l=new Float32Array(W*H);
-  for(let y=0,i=0;y<H;y++)for(let x=0;x<W;x++,i+=4){const j=((y>>2)*PW+(x>>2))*3;rgb[j]+=d[i]/16;rgb[j+1]+=d[i+1]/16;rgb[j+2]+=d[i+2]/16;u[(y>>1)*FW+(x>>1)]+=Math.min(d[i],d[i+1],d[i+2])/4;f[(y>>1)*FW+(x>>1)]+=(l[y*W+x]=(d[i]*77+d[i+1]*150+d[i+2]*29)/256)/4}
+  const d=sg.getImageData(0,0,W,H).data,f=new Float32Array(FW*FH),c=new Float32Array(QW*QH),u=new Float32Array(FW*FH),red=new Float32Array(FW*FH),blue=new Float32Array(FW*FH),rgb=new Float32Array(PW*PH*3),l=new Float32Array(W*H);
+  for(let y=0,i=0;y<H;y++)for(let x=0;x<W;x++,i+=4){const j=((y>>2)*PW+(x>>2))*3;rgb[j]+=d[i]/16;rgb[j+1]+=d[i+1]/16;rgb[j+2]+=d[i+2]/16;{const k=(y>>1)*FW+(x>>1);u[k]+=Math.min(d[i],d[i+1],d[i+2])/4;red[k]+=d[i]/4;blue[k]+=d[i+2]/4}f[(y>>1)*FW+(x>>1)]+=(l[y*W+x]=(d[i]*77+d[i+1]*150+d[i+2]*29)/256)/4}
   for(let y=0;y<FH;y++)for(let x=0;x<FW;x++)c[(y>>2)*QW+(x>>2)]+=f[y*FW+x]/16;
-  let m=0,q=0;for(const v of c){m+=v;q+=v*v}m/=c.length;return{f,c,u,l,rgb,sd:Math.sqrt(Math.max(0,q/c.length-m*m))}}
+  let m=0,q=0;for(const v of c){m+=v;q+=v*v}m/=c.length;return{f,c,u,l,rgb,red,blue,sd:Math.sqrt(Math.max(0,q/c.length-m*m))}}
 /* a.box があれば、その中（本の上）だけで比べる。机の木目や置いてある物に左右されないため */
 function changed(a,b,TH){
   let best=1e9,gx=0,gy=0; /* まず全体のずれを探す */
@@ -532,21 +556,34 @@ function byText(s,t){const one=mode==="single",V=vert(),half=[[0,0],[0,0]],edge=
   if(!one&&edge[0]>edge[1]*.3*t)return"本がはみ出しています";return half.every(o=>!o[1]||o[0]/o[1]>=.25/t)?"":"本が見えません"}
 /* 画面の端からつながっている「紙より赤み・黄みの強い所」（押さえている手・腕・木の床）に 1 を付ける。紙の色は、いちばん明るい所の平均的な色から決める */
 function notPaper(s){const n=PW*PH,c=s.rgb,br=new Float32Array(n),ra=new Float32Array(n);for(let i=0;i<n;i++){br[i]=Math.min(c[i*3],c[i*3+1],c[i*3+2]);ra[i]=c[i*3+2]/Math.max(1,c[i*3])}
-  const lv=[...br].sort((a,b)=>b-a)[n*.3|0],q=[];for(let i=0;i<n;i++)if(br[i]>=lv)q.push(ra[i]);const lim=q.sort((a,b)=>a-b)[q.length>>1]*.86;
-  const o=new Uint8Array(n),st=[],put=i=>{if(!o[i]&&ra[i]<lim&&c[i*3]>50){o[i]=1;st.push(i)}};
+  const lv=[...br].sort((a,b)=>b-a)[n*.3|0],q=[],w=[];for(let i=0;i<n;i++)if(br[i]>=lv){q.push(ra[i]);w.push(c[i*3])}const R=q.sort((a,b)=>a-b)[q.length>>1],W=w.sort((a,b)=>a-b)[w.length>>1];s.paper=[R,W];
+  const o=new Uint8Array(n),st=[],put=i=>{if(!o[i]&&ra[i]<R*tint(c[i*3]/W)&&c[i*3]>W*.14){o[i]=1;st.push(i)}};
   for(let x=0;x<PW;x++){put(x);put(n-1-x)}for(let y=0;y<PH;y++){put(y*PW);put(y*PW+PW-1)}
-  while(st.length){const i=st.pop(),x=i%PW;if(x)put(i-1);if(x<PW-1)put(i+1);if(i>=PW)put(i-PW);if(i<n-PW)put(i+PW)}return o}
+  while(st.length){const i=st.pop(),x=i%PW;if(x)put(i-1);if(x<PW-1)put(i+1);if(i>=PW)put(i-PW);if(i<n-PW)put(i+PW)}
+  const at=(a,x,y)=>a[Math.max(0,Math.min(PH-1,y))*PW+Math.max(0,Math.min(PW-1,x))],core=new Uint8Array(n),out=new Uint8Array(n);
+  for(let y=0;y<PH;y++)for(let x=0;x<PW;x++){let k=1;for(let b=0;b<4&&k;b++)for(let a=0;a<4;a++)if(!at(o,x+a,y+b)){k=0;break}if(k)core[y*PW+x]=1}
+  for(let y=-3;y<PH;y++)for(let x=-3;x<PW;x++){let k;if(x>=0&&y>=0)k=core[y*PW+x];else{k=1;for(let b=0;b<4&&k;b++)for(let a=0;a<4;a++)if(!at(o,x+a,y+b)){k=0;break}}if(k)for(let b=0;b<4;b++)for(let a=0;a<4;a++){const X=x+a,Y=y+b;if(X>=0&&Y>=0&&X<PW&&Y<PH&&o[Y*PW+X])out[Y*PW+X]=1}}
+  return out}
+/* 紙の色とくらべた青みの下の限り。手やスマホの濃い影の中では、白い紙も赤っぽく写る（実測：明るさ4割で青み0.59倍。日なたの木の床は8割で0.7倍） */
+function tint(k){return k>=.7?.86:k>=.55?.78+(k-.55)*.53:Math.max(.52,.54+(k-.42)*1.85)}
 /* 画面の端ぎりぎり（2.5%）に文字がかかっている辺。余白が端に届いているだけなら数えない。順番は 画面の左・上・右・下 */
 function textAtEdge(s,np,loose){const W=FW*2,H=FH*2,l=s.l,out=[];for(const e of [0,1,2,3]){const ver=e%2===0,len=ver?H:W,dep=Math.round((ver?W:H)*.025);let hit=0,tot=0;
     for(let a=0;a+24<=len;a+=24){let d=0,lv=0,n=0;for(let k=2;k<dep;k++)for(let i=a;i<a+22;i++){const at=t=>ver?t*W+(e?W-1-k:k):(e===3?H-1-k:k)*W+t,x=ver?(e?W-1-k:k):i,y=ver?i:(e===3?H-1-k:k);if(np[(y>>2)*PW+(x>>2)])continue;d+=Math.abs(l[at(i)]-l[at(i+2)]);lv+=l[at(i)];n++}
       tot++;if(n>20&&d/n>Math.max(5,lv/n*.05))hit++}
     out.push(hit/tot>(loose?.45:.3))}return out}
+function shade(s,g,np,th){const q=[],[R,w]=s.paper,top=otsuTop(g,th),ok=new Uint8Array(g.length);for(let i=0;i<g.length;i++)if(g[i]>=th){ok[i]=1;q.push(i)}
+  while(q.length){const i=q.pop(),x=i%FW,y=i/FW|0;for(const[a,b]of[[1,0],[-1,0],[0,1],[0,-1]]){const X=x+a,Y=y+b;if(X<0||Y<0||X>=FW||Y>=FH)continue;const k=Y*FW+X;if(ok[k]||np[(Y>>1)*PW+(X>>1)]||g[k]<top*.1)continue;
+      let from=0;for(let D=Math.max(0,Y-3);D<=Math.min(FH-1,Y+3);D++)for(let B=Math.max(0,X-3);B<=Math.min(FW-1,X+3);B++)if(ok[D*FW+B]&&g[D*FW+B]>from&&(D-Y)**2+(B-X)**2<10)from=g[D*FW+B];if(g[k]<from*.74)continue;
+      if(s.blue[k]/Math.max(1,s.red[k])<R*(tint(s.red[k]/w)-.02))continue;ok[k]=1;q.push(k)}}
+  for(let i=0;i<g.length;i++)if(ok[i]&&g[i]<th)g[i]=th}
+function otsuTop(g,th){let a=0,n=0;for(const v of g)if(v>=th){a+=v;n++}return a/Math.max(1,n)}
 /* とじ目：真ん中から本の幅の reach 以内で、両わきより暗い線を探す（手で隠れた行は使わない）。文字の列も暗いが、上下の余白では途切れる。
    とじ目は余白まで続くので、上の余白・下の余白・全体の3か所の暗さを足して比べる。はっきりしなければ真ん中 */
 function gutter(s,g,I,nA,B,w,L,R,reach){const h=B[1]-B[0],bm=(B[0]+B[1])/2,mid=(L.m*bm+L.c+R.m*bm+R.c)/2,ms=(L.m+R.m)/2,D=Math.max(4,Math.round(w*.05)),cl=a=>Math.max(0,Math.min(nA-1,Math.round(a)));let top=-1e9,gu={m:ms,c:mid-ms*bm};
   const rows=(x,y)=>{const o=[];for(let b=Math.round(B[0]+h*x);b<=B[0]+h*y&&b<B[1];b++)o.push(b);return o},bands=[[rows(.025,.085),.5],[rows(.915,.975),.5],[rows(.1,.9).filter((_,i)=>i%2===0),.25]];
   for(let p=mid-w*reach;p<=mid+w*reach;p+=.5)for(let k=-2;k<=2;k++){const m=ms+k*.015;let v=-Math.abs(p-mid)/w*25-Math.abs(k)*.3;
     for(const[bs,at]of bands){const d=[];for(const b of bs){const a=p+m*(b-bm),x=g[I(cl(a-D),b)],y=g[I(cl(a+D),b)];if(x&&y&&g[I(cl(a),b)])d.push(Math.min(x,y)-s.u[I(cl(a),b)])}if(d.length<bs.length*.3)continue;d.sort((x,y)=>x-y);v+=Math.max(-5,Math.min(60,d[d.length*at|0]))}
+    {const d=[];for(const b of bands[2][0]){const a=p+m*(b-bm),q=x=>{const i=I(cl(x),b);return s.blue[i]/Math.max(1,s.red[i])};if(!g[I(cl(a-D),b)]||!g[I(cl(a+D),b)])continue;d.push(Math.min(q(a-D),q(a+D))-q(a))}if(d.length>12){d.sort((x,y)=>x-y);v+=Math.max(0,Math.min(70,(d[d.length*.4|0]-.015)*550))}}
     if(v>top){top=v;if(v>7)gu={m,c:p+.5-m*bm}}}
   return{gu,top}}
 /* ふちの線4本ととじ目から、左右のページの四隅（正しく立てたときの 左上・右上・右下・左下）を作る。tu＝[[1つ目の上,下],[2つ目の上,下]] */
@@ -565,6 +602,8 @@ function placeTwo(s,loose,single){
     const[a0,a1,b0,b1]=V?[x0,x1,y0,y1]:[y0,y1,x0,x1],c=v=>({m:0,c:v}),B=[Math.round(b0*nB),Math.round(b1*nB)],w=(a1-a0)*nA,{gu,top}=gutter(s,g,I,nA,B,w,c(a0*nA),c(a1*nA),.12);
     if(top>10){const tu=[c(B[0]),c(B[1])];lastBox=[x0,x1,y0,y1];spot={box:lastBox,pages:corners(c(a0*nA),c(a1*nA),[tu,tu],gu,w,V,nA,nB),valley:top}}
     return""}
+  /* 手やスマホの濃い影：ふちがなだらかに暗くなる所は紙の続きとみなす。紙と床の境目は急に変わるので、そこで止まる */
+  const sun=g.slice();shade(s,g,np,th);
   /* 明るい所をつながりごとに分け、いちばん大きい塊の35%以上あるものだけを本とみなす（床の反射や小さな紙を除く） */
   const lab=new Int32Array(g.length),size=[0],st=new Int32Array(g.length);
   for(let i=0;i<g.length;i++){if(lab[i]||g[i]<th)continue;const k=size.length;let n=0,e=1;st[0]=i;lab[i]=k;while(e){const p=st[--e],x=p%FW;n++;const put=q=>{if(!lab[q]&&g[q]>=th){lab[q]=k;st[e++]=q}};if(x)put(p-1);if(x<FW-1)put(p+1);if(p>=FW)put(p-FW);if(p<g.length-FW)put(p+FW)}size.push(n)}
@@ -574,8 +613,10 @@ function placeTwo(s,loose,single){
   if(Math.max(w/nA,h/nB)<.35/t)return"本が小さすぎます";
   const wide=w/nA*(V?camW:camH)/(h/nB*(V?camH:camW));if(!single&&wide<.95/t)return cutWhy||"片側のページしか見えません";
   /* ふちの点を外側から探し、直線を当てる */
-  const seekA=(b,d)=>{for(let a=d>0?Math.max(0,A[0]-5):Math.min(nA-1,A[1]+4),n=0;n<w/3;a+=d,n++)if(M(a,b))return a+(d>0?0:1);return null},seekB=(a,d)=>{for(let b=d>0?Math.max(0,B[0]-5):Math.min(nB-1,B[1]+4),n=0;n<h/3;b+=d,n++)if(M(a,b))return b+(d>0?0:1);return null};
-  const pick=(lo,hi,f)=>{const o=[];for(let i=Math.round(lo);i<hi;i++){const v=f(i);if(v!==null)o.push([i+.5,v])}return o};
+  /* 影の中で見つけた所（sun が暗い）は、外からでなく本の内側からたどり直す（影の中の床まで入らないように） */
+  const inner=(at,o,d,mid)=>{if(at===null||sun[o(at)]>=th)return[at,1];let k=0,last=at;for(let p=mid;p!==at+(-d);p-=d){if(g[o(p)]>=th){last=p;k=0}else if(++k>=2)break}return[last,0]};
+  const seekA=(b,d)=>{for(let a=d>0?Math.max(0,A[0]-5):Math.min(nA-1,A[1]+4),n=0;n<w/3;a+=d,n++)if(M(a,b)){const[p,w1]=inner(a,x=>I(x,b),d,Math.round(A[0]+w*(d>0?.25:.75)));dim=!w1;return p+(d>0?0:1)}return null},seekB=(a,d)=>{for(let b=d>0?Math.max(0,B[0]-5):Math.min(nB-1,B[1]+4),n=0;n<h/3;b+=d,n++)if(M(a,b)){const[p,w1]=inner(b,x=>I(a,x),d,Math.round((B[0]+B[1])/2));dim=!w1;return p+(d>0?0:1)}return null};
+  let dim=false;const pick=(lo,hi,f)=>{const o=[],q=[];for(let i=Math.round(lo);i<hi;i++){dim=false;const v=f(i);if(v!==null)(dim?q:o).push([i+.5,v])}return o.length>=(hi-lo)*.3?o:o.concat(q).sort((x,y)=>x[0]-y[0])}; /* 明るい所の点が3割あれば、影の中の点は使わない */
   const L=line(pick(B[0]+h*.1,B[1]-h*.1,b=>seekA(b,1)),-1)||{m:0,c:A[0]},R=line(pick(B[0]+h*.1,B[1]-h*.1,b=>seekA(b,-1)),1)||{m:0,c:A[1]};
   if(single){const pad=w*.08,T=line(pick(A[0]+pad,A[1]-pad,a=>seekB(a,1)),-1)||{m:0,c:B[0]},U=line(pick(A[0]+pad,A[1]-pad,a=>seekB(a,-1)),1)||{m:0,c:B[1]};const two=wide>=.95,gu=two?{m:(L.m+R.m)/2,c:(L.c+R.c)/2}:R,q=corners(L,R,[[T,U],[T,U]],gu,0,V,nA,nB);spot={pages:two?q:[q[0]]};return""}
   /* 紙が画面の端まで届いている側（文字が切れていなくても、片方のページだけ細ければ切れている） */
@@ -585,6 +626,8 @@ function placeTwo(s,loose,single){
   /* 手で長く隠れたふちは傾きを誤るので、ほかのふちと傾きを見比べ、外れた線は傾きをそろえて外側の点に合わせ直す */
   const th6=[-L.m,-R.m,tu[0][0].m,tu[0][1].m,tu[1][0].m,tu[1][1].m,...(top>15?[-gu.m]:[])].sort((x,y)=>x-y),ang=th6[th6.length>>1];
   const mend=(l,p,hi,m)=>{if(Math.abs(l.m-m)<.07||p.length<6)return l;const c=p.map(([x,v])=>(v-m*x)*hi).sort((x,y)=>x-y);return{m,c:hi*(c[c.length*.85|0]+.5)}};
+  const am=span.map(([lo,hi])=>(lo+hi)/2),hh=tu.map(([t,u],k)=>u.m*am[k]+u.c-t.m*am[k]-t.c);
+  if(Math.min(...hh)<Math.max(...hh)*.88){const k=hh[0]<hh[1]?0:1,o=tu[1-k],dt=Math.abs(tu[k][0].m*cut+tu[k][0].c-o[0].m*cut-o[0].c),du=Math.abs(tu[k][1].m*cut+tu[k][1].c-o[1].m*cut-o[1].c);if(dt>du)tu[k][0]={...o[0]};else tu[k][1]={...o[1]}}
   const L2=mend(L,pick(B[0]+h*.1,B[1]-h*.1,b=>seekA(b,1)),-1,-ang),R2=mend(R,pick(B[0]+h*.1,B[1]-h*.1,b=>seekA(b,-1)),1,-ang);tu.forEach((v,k)=>{v[0]=mend(v[0],pt[k][0],-1,ang);v[1]=mend(v[1],pt[k][1],1,ang)});
   const pages=corners(L2,R2,tu,gu,w,V,nA,nB),w0=cut-(L2.m*bm+L2.c),w1=R2.m*bm+R2.c-cut;
   const thin=e0&&w0<w1*.85?(V?0:1):e1&&w1<w0*.85?(V?2:3):-1,cutWhy2=cutWhy||(thin>=0?`${name(thin)}が切れています`:"");
@@ -702,13 +745,16 @@ function solve(rows,ys,ws){const n=rows[0].length,A=Array.from({length:n},()=>ne
   for(let a=0;a<n;a++){let p=a;for(let b=a+1;b<n;b++)if(Math.abs(A[b][a])>Math.abs(A[p][a]))p=b;[A[a],A[p]]=[A[p],A[a]];for(let b=0;b<n;b++)if(b!==a){const k=A[b][a]/A[a][a];for(let c=a;c<=n;c++)A[b][c]-=k*A[a][c]}}
   return A.map((r,i)=>r[n]/r[i])}
 /* 紙のふち（上か下）をたどって曲がりを読む。指や物で隠れた列は外れ値として捨てる */
-function paperEdge(br,W,H,U,V,gOf,top){const rows=[],ys=[],iy=v=>Math.max(0,Math.min(H-1,Math.round(V(v)))),pct=(a,p)=>a.sort((x,y)=>x-y)[Math.floor((a.length-1)*p)];
-  for(let i=0;i<48;i++){const u=.02+.96*(i+.5)/48,x=Math.round(U(u)),at=v=>{const y=iy(top?v:1-v)*W+x;return(br[y-1]+br[y]+br[y+1])/3};
-    const pa=[],de=[];for(let v=.015;v<.1;v+=.002)pa.push(at(v));for(let v=-RIM+.003;v<-.04;v+=.002)de.push(at(v));const P=pct(pa,.7),D=pct(de,.5);if(P-D<28)continue;const mid=(P+D)/2;
-    let hit=null;for(let v=-RIM+.004;v<.06;v+=.0016)if(at(v)>mid&&at(v+.004)>mid&&at(v+.008)>mid){hit=v;break}
-    if(hit===null||hit<-RIM+.008)continue;rows.push([1,...basis(gOf(u))]);ys.push(hit)}
-  if(rows.length<26)return null;let w=ys.map(()=>1),c,res;for(let k=0;k<12;k++){c=solve(rows,ys,w);res=rows.map((r,i)=>Math.abs(r.reduce((s,v,j)=>s+v*c[j],0)-ys[i]));const m=Math.max(.0012,res.slice().sort((a,b)=>a-b)[res.length>>1]);w=res.map(r=>r>m*5?0:1/(1+(r/m)**2))}
-  const good=res.filter(r=>r<.005).length;if(good<26)return null;if(!top)c=c.map(v=>-v);return c}
+function edgeAt(at,from,to,px){const d=px*(to<from?-1:1);for(let v=from;d<0?v>to:v<to;v+=d){const ref=Math.max(at(v-d*8),at(v-d*5));if(at(v)<ref*.78&&at(v+d*3)<ref*.82)return v}return null}
+function fitEdge(rows,ys,need){if(rows.length<need)return null;let w=ys.map(()=>1),c,res;for(let k=0;k<12;k++){c=solve(rows,ys,w);res=rows.map((r,i)=>Math.abs(r.reduce((s,v,j)=>s+v*c[j],0)-ys[i]));const m=Math.max(.0012,res.slice().sort((a,b)=>a-b)[res.length>>1]);w=res.map(r=>r>m*5?0:1/(1+(r/m)**2))}
+  return res.filter(r=>r<.006).length<need?null:c}
+function paperEdge(cb,W,H,U,V,gOf,top){const rows=[],ys=[];
+  for(let i=0;i<60;i++){const u=.02+.96*(i+.5)/60,x=Math.round(U(u)),at=v=>cb[Math.max(0,Math.min(H-1,Math.round(V(top?v:1-v))))*W+x],e=edgeAt(at,.14,-RIM+.004,(1+2*RIM)/H);if(e!==null){rows.push([1,...basis(gOf(u))]);ys.push(e)}}
+  const c=fitEdge(rows,ys,30);return c&&(top?c:c.map(v=>-v))}
+/* 左右の外側のふち（傾いた直線）を測る。left なら u=c0+c1*v、右なら u=1-(c0+c1*v) */
+function sideEdge(cb,W,H,left){const span=1+2*RIM,rows=[],ys=[];for(let j=0;j<70;j++){const v=.04+.92*(j+.5)/70,y=Math.round((v+RIM)/span*H-.5),at=u=>cb[y*W+Math.max(0,Math.min(W-1,Math.round(((left?u:1-u)+RIM)/span*W-.5)))],e=edgeAt(at,.13,-RIM+.006,span/W);if(e!==null){rows.push([1,v]);ys.push(e)}}
+  const c=fitEdge(rows,ys,30);return c&&Math.abs(c[1])<.15?c:null}
+function darkest(pc){const W=pc.width,H=pc.height,d=pc.getContext("2d",{willReadFrequently:true}).getImageData(0,0,W,H).data,b=new Float32Array(W*H);for(let i=0;i<b.length;i++)b[i]=Math.min(d[i*4],d[i*4+1],d[i*4+2]);return spread2(spread2(b,W,H,6,1),W,H,6,-1)}
 /* 文字の行・列の頭がそろうほど高い点。曲がりの係数 k(上3・下3) を当てたあとの縦の分布の鋭さ */
 function keen(pt,k,c0,bins,blur){const h=new Float32Array(bins+2),n=pt.n;for(let i=0;i<n;i++){const a=pt.a[i],b=pt.b[i],e=pt.e[i],T=c0[0]+k[0]*a+k[1]*b+k[2]*e,B=1+c0[1]+k[3]*a+k[4]*b+k[5]*e,y=(pt.y[i]-T)/(B-T)*bins;if(y<0||y>=bins)continue;const j=y|0,f=y-j;h[j]+=1-f;h[j+1]+=f}
   let p=h;for(let t=0;t<2;t++){const q=new Float32Array(bins+2);let s=0;const R=blur;for(let i=-R;i<bins+2;i++){if(i+R<bins+2)s+=p[i+R];if(i-R-1>=0)s-=p[i-R-1];if(i>=0)q[i]=s/(2*R+1)}p=q}
@@ -722,6 +768,7 @@ function refine(pt,k0,c0,anchor){const dirs=[];for(let j=0;j<3;j++){const a=[0,0
 function study(pc,ar,o){const W=pc.width,H=pc.height,d=pc.getContext("2d",{willReadFrequently:true}).getImageData(0,0,W,H).data,n=W*H,span=1+2*RIM,U=u=>(u+RIM)/span*W-.5,V=v=>(v+RIM)/span*H-.5,uOf=x=>(x+.5)/W*span-RIM,vOf=y=>(y+.5)/H*span-RIM;
   const l=new Float32Array(n),br=new Float32Array(n);for(let i=0;i<n;i++){const r=d[i*4],g=d[i*4+1],b=d[i*4+2];l[i]=r*.3+g*.59+b*.11;br[i]=Math.min(r,g,b)}
   const x0=Math.ceil(U(0)),x1=Math.floor(U(1)),y0=Math.ceil(V(0)),y1=Math.floor(V(1)),gOf=u=>o.gut==="L"?Math.max(0,u):Math.max(0,1-u),out={paper:false,T:null,bg:null,mask:null,covered:false,trim:[0,0]};
+  const cl=spread2(spread2(l,W,H,6,1),W,H,6,-1);
   /* --- 紙の明るさと色を、ます目ごとに --- */
   const cw=(x1-x0+1)/BGW,ch=(y1-y0+1)/BGH,C=[];for(let j=0;j<BGH;j++)for(let i=0;i<BGW;i++){const h=[];for(let y=Math.floor(y0+j*ch);y<y0+(j+1)*ch;y+=1)for(let x=Math.floor(x0+i*cw);x<x0+(i+1)*cw;x+=1)h.push((y*W+x)*4);h.sort((a,b)=>l[a/4]-l[b/4]);const t=h.slice(Math.floor(h.length*.6),Math.ceil(h.length*.95)),c=[0,0,0];for(const k of t)for(let q=0;q<3;q++)c[q]+=d[k+q]/t.length;C.push({c,l:c[0]*.3+c[1]*.59+c[2]*.11,ok:false})}
   const near=(a,b)=>{const ra=a.c[2]/(a.c[0]+1),rb=b.c[2]/(b.c[0]+1),ga=a.c[1]/(a.c[0]+1),gb=b.c[1]/(b.c[0]+1);return Math.abs(ra-rb)<.055&&Math.abs(ga-gb)<.035};
@@ -730,44 +777,42 @@ function study(pc,ar,o){const W=pc.width,H=pc.height,d=pc.getContext("2d",{willR
   {let top=-1;for(let t=0;t<order.length*.5;t+=12){const s=C[order[t]];let m=0;for(const c of C)if(c.l>s.l*.7&&near(c,s))m++;if(m>top){top=m;seed=s}}}
   const R0=seed.c[2]/seed.c[0],ty=seed.l;if(seed.l<70||R0<.5||seed.c[1]/seed.c[0]<.78||R0>1.35)return out;
   const q=[];C.forEach((c,i)=>{if(c.l>ty*.8&&near(c,seed)){c.ok=true;q.push(i)}});
-  while(q.length){const i=q.pop(),X=i%BGW,Y=i/BGW|0;for(const[a,b]of[[1,0],[-1,0],[0,1],[0,-1]]){const x=X+a,y=Y+b;if(x<0||y<0||x>=BGW||y>=BGH)continue;const k=y*BGW+x,c=C[k],r=c.l/C[i].l,rr=c.c[2]/(c.c[0]+1)-C[i].c[2]/(C[i].c[0]+1);if(!c.ok&&r>.8&&c.l>ty*.28&&Math.abs(rr)<.05&&Math.abs(c.c[2]/(c.c[0]+1)-R0)<.16){c.ok=true;q.push(k)}}}
+  while(q.length){const i=q.pop(),X=i%BGW,Y=i/BGW|0;for(const[a,b]of[[1,0],[-1,0],[0,1],[0,-1]]){const x=X+a,y=Y+b;if(x<0||y<0||x>=BGW||y>=BGH)continue;const k=y*BGW+x,c=C[k],r=c.l/C[i].l,rr=c.c[2]/(c.c[0]+1)-C[i].c[2]/(C[i].c[0]+1);const t=c.c[2]/(c.c[0]+1);if(!c.ok&&r>.55&&c.l>ty*.1&&rr>-.15&&rr<.12&&t>R0*Math.min(tint(c.c[0]/seed.c[0])-.02,o.gut&&gOf((x+.5)/BGW)<.1?.68:1)&&t<R0+.16){c.ok=true;q.push(k)}}}
   /* 薄い色の写真まで紙と思わないよう、「縦の並びの明るさ×横の並びの明るさ」より急に暗い かたまりは紙から外す。影のようにふちがなだらかなら残す */
   {const hi=a=>a.length?a.sort((p,q)=>p-q)[Math.floor((a.length-1)*.8)]:0,col=[],row=[];for(let x=0;x<BGW;x++)col.push(hi(C.filter((c,i)=>i%BGW===x&&c.ok).map(c=>c.l))||ty);for(let y=0;y<BGH;y++)row.push(hi(C.filter((c,i)=>(i/BGW|0)===y&&c.ok).map((c,i)=>c.l)) ?hi(C.map((c,i)=>(i/BGW|0)===y&&c.ok?c.l/col[i%BGW]:0).filter(Boolean)):1);
    const rel=C.map((c,i)=>c.l/(col[i%BGW]*row[i/BGW|0])),low=rel.map((r,i)=>!C[i].ok||r<.86),vis=new Uint8Array(C.length);
-   for(let s=0;s<C.length;s++)if(low[s]&&!vis[s]){const st=[s],c=[],step=[];vis[s]=1;let sum=0;while(st.length){const i=st.pop(),X=i%BGW,Y=i/BGW|0;c.push(i);sum+=1-rel[i];for(const[a,b]of[[1,0],[-1,0],[0,1],[0,-1]]){const x=X+a,y=Y+b;if(x<0||y<0||x>=BGW||y>=BGH)continue;const k=y*BGW+x;if(low[k]){if(!vis[k]){vis[k]=1;st.push(k)}}else step.push(rel[k]-rel[i])}}
-     if(c.length<4||!step.length)continue;step.sort((a,b)=>a-b);if(step[step.length>>1]>sum/c.length*.45)for(const i of c)C[i].ok=false}}
+   for(let s=0;s<C.length;s++)if(low[s]&&!vis[s]){const st=[s],c=[],step=[];vis[s]=1;let sum=0;while(st.length){const i=st.pop(),X=i%BGW,Y=i/BGW|0;c.push(i);sum+=1-rel[i];for(const[a,b]of[[1,0],[-1,0],[0,1],[0,-1]]){const x=X+a,y=Y+b;if(x<0||y<0||x>=BGW||y>=BGH)continue;const k=y*BGW+x;if(low[k]){if(!vis[k]){vis[k]=1;st.push(k)}}else if(C[k].ok){const px=(t)=>{const u=x0+(X+.5+a*t)*cw,v=y0+(Y+.5+b*t)*ch;return cl[Math.max(0,Math.min(H-1,Math.round(v)))*W+Math.max(0,Math.min(W-1,Math.round(u)))]},p=[];for(let t=-.6;t<=1.2;t+=.1)p.push(px(t));let big=0;for(let t=3;t<p.length;t++)big=Math.max(big,p[t]-p[t-3]);const all=Math.max(...p)-Math.min(...p);if(all>8)step.push(big/all*Math.min(1,all/Math.max(12,(1-rel[i])*C[k].l)))}}}
+     if(c.length<4||!step.length)continue;step.sort((a,b)=>a-b);if(step[step.length>>1]>.72)for(const i of c)C[i].ok=false}}
   const okN=C.filter(c=>c.ok).length/C.length;if(okN<.3)return out;out.paper=true;
   /* --- 指：紙の外からつながって入ってくる、紙より赤みの強い所 --- */
   const skin=new Uint8Array(n),pr=seed.c;for(let i=0;i<n;i++){const r=d[i*4],g=d[i*4+1],b=d[i*4+2];if(r>60&&r>g&&g>b*.98&&b/r<R0*.86&&b/r>R0*.4&&g/r<pr[1]/pr[0]*.95)skin[i]=1}
   const seen=new Uint8Array(n),mask=new Uint8Array(n);let hasMask=false;
   /* 文字のある範囲（指は除く） */
-  const cl=spread2(spread2(l,W,H,6,1),W,H,6,-1),ink=i=>cl[i]-l[i]>cl[i]*.2;
+  const ink=i=>cl[i]-l[i]>cl[i]*.2;
   for(let y=y0;y<=y1;y++)for(const x of [x0+2,x1-2]){const i=y*W+x;if(skin[i])comp(i)}for(let x=x0;x<=x1;x++)for(const y of [y0+2,y1-2]){const i=y*W+x;if(skin[i])comp(i)}
   function comp(s0){if(seen[s0])return;const st=[s0],c=[];seen[s0]=1;while(st.length){const i=st.pop(),x=i%W,y=i/W|0;c.push(i);for(const k of [x>x0?i-1:-1,x<x1?i+1:-1,y>y0?i-W:-1,y<y1?i+W:-1])if(k>=0&&skin[k]&&!seen[k]){seen[k]=1;st.push(k)}}
     const A=(x1-x0)*(y1-y0),deep=c.reduce((m,i)=>{const x=i%W,y=i/W|0;return Math.max(m,Math.min(x-x0,x1-x,y-y0,y1-y))},0);if(c.length<A*.0006||c.length>A*.16||deep<H*.012)return;
     /* ふちの内と外で色が続いているか（写真や机の色との区別） */
     let same=0,tot=0;const edge=(a,b)=>{if(!o.inside(uOf(b%W),vOf(b/W|0)))return;tot++;let e=0;for(let q=0;q<3;q++)e=Math.max(e,Math.abs(d[a*4+q]-d[b*4+q]));if(e<26&&skin[b])same++};const J=Math.round(H*.022);
     for(const i of c){const x=i%W,y=i/W|0;if(x===x0+2&&o.gut!=="L")edge(i+3,i-J);if(x===x1-2&&o.gut!=="R")edge(i-3,i+J);if(y===y0+2)edge(i+W*3,i-W*J);if(y===y1-2)edge(i-W*3,i+W*J)}
-    if(tot<4||same<tot*.5)return;hasMask=true;for(const i of c)mask[i]=1}
+    if(tot<4?c.length>A*.035:same<tot*.5)return;hasMask=true;for(const i of c)mask[i]=1}
   const G=Math.round(H*.012),fat=hasMask?spread2(Float32Array.from(mask),W,H,G,1):null;
   const P=[];for(let y=y0+3;y<=y1-3;y++)for(let x=x0+3;x<=x1-3;x++){const i=y*W+x;if(!ink(i)||(fat&&fat[i]>0))continue;const c=C[Math.min(BGH-1,(y-y0)/ch|0)*BGW+Math.min(BGW-1,(x-x0)/cw|0)];if(c.ok)P.push(i)}
   if(hasMask){const sx=P.map(i=>i%W).sort((a,b)=>a-b),sy=P.map(i=>i/W|0).sort((a,b)=>a-b),f=(a,p)=>a[Math.floor((a.length-1)*p)],some=P.length>150,bx=some?[f(sx,.02),f(sx,.98),f(sy,.02),f(sy,.98)]:null,lab=new Uint8Array(n);
+    /* 指の左右の近くにある文字の上下の端、指の上下の近くにある文字の左右の端より、内側に入った量 */
+    const over=c=>{let a=W,b=0,e=H,f2=0;for(const i of c){const x=i%W,y=i/W|0;a=Math.min(a,x);b=Math.max(b,x);e=Math.min(e,y);f2=Math.max(f2,y)}const m=Math.round(H*.05),col=P.filter(i=>{const x=i%W;return x>a-m&&x<b+m}).map(i=>i/W|0).sort((p,q)=>p-q),row=P.filter(i=>{const y=i/W|0;return y>e-m&&y<f2+m}).map(i=>i%W).sort((p,q)=>p-q);
+      if(col.length<40||row.length<40)return 0;const[t,u,l,r]=[f(col,.03),f(col,.97),f(row,.03),f(row,.97)];return c.reduce((n,i)=>{const x=i%W,y=i/W|0;return n+(x>l&&x<r&&y>t&&y<u?1:0)},0)};
     /* ひとつながりの指ごとに：文字の範囲に入り込んでいたら消さない（文字が黙って消えるのを防ぐ） */
-    for(let s=0;s<n;s++)if(mask[s]&&!lab[s]){const st=[s],c=[];lab[s]=1;let bad=0;while(st.length){const i=st.pop(),x=i%W,y=i/W|0;c.push(i);if(bx&&x>bx[0]&&x<bx[1]&&y>bx[2]&&y<bx[3])bad++;for(const k of [i-1,i+1,i-W,i+W])if(mask[k]&&!lab[k]){lab[k]=1;st.push(k)}}if(bad>H*H*.00012){out.covered=true;for(const i of c)mask[i]=0}}
+    for(let s=0;s<n;s++)if(mask[s]&&!lab[s]){const st=[s],c=[];lab[s]=1;let bad=0;while(st.length){const i=st.pop();c.push(i);for(const k of [i-1,i+1,i-W,i+W])if(mask[k]&&!lab[k]){lab[k]=1;st.push(k)}}if(some)bad=over(c);if(bad>H*H*.00012){out.covered=true;for(const i of c)mask[i]=0}}
     const m2=spread2(Float32Array.from(mask),W,H,G,1);if(mask.includes(1)){out.mask=new Uint8Array(n);for(let i=0;i<n;i++)out.mask[i]=m2[i]>0?255:0}}
   if(fat)C.forEach((c,k)=>{const i=k%BGW,j=k/BGW|0;let t=0,m=0;for(let y=Math.floor(y0+j*ch);y<y0+(j+1)*ch;y+=2)for(let x=Math.floor(x0+i*cw);x<x0+(i+1)*cw;x+=2){m++;if(fat[y*W+x]>0)t++}if(t>m*.1)c.ok=false});
   /* 紙でないます目（写真・図・指）は、まわりの紙の色でうめる */
   const bg=new Float32Array(BGW*BGH*3),kn=new Uint8Array(BGW*BGH);let avg=[0,0,0],m=0;C.forEach(c=>{if(c.ok){m++;for(let q=0;q<3;q++)avg[q]+=c.c[q]}});avg=avg.map(v=>v/m);C.forEach((c,i)=>{kn[i]=c.ok?1:0;for(let q=0;q<3;q++)bg[i*3+q]=c.ok?c.c[q]:avg[q]});
   const smooth=(all)=>{const s=bg.slice();for(let y=0;y<BGH;y++)for(let x=0;x<BGW;x++){const i=y*BGW+x;if(!all&&kn[i])continue;for(let q=0;q<3;q++){let v=0,w=0;for(const[a,b,t]of all?[[0,0,2],[1,0,1],[-1,0,1],[0,1,1],[0,-1,1]]:[[1,0,1],[-1,0,1],[0,1,1],[0,-1,1]]){const X=x+a,Y=y+b;if(X<0||Y<0||X>=BGW||Y>=BGH)continue;v+=s[(Y*BGW+X)*3+q]*t;w+=t}bg[i*3+q]=v/w}}};
-  for(let t=0;t<160;t++)smooth(false);smooth(true);out.bg=new Uint8Array(BGW*BGH*4);for(let i=0;i<BGW*BGH;i++){for(let q=0;q<3;q++)out.bg[i*4+q]=Math.max(20,Math.min(255,bg[i*3+q]));out.bg[i*4+3]=255}
-  /* --- 外側のふち：床が細く入らない所まで寄せる（多くても4%） --- */
-  const trim=left=>{const hit=[],iu=u=>Math.max(1,Math.min(W-2,Math.round(U(left?u:1-u)))),md=a=>a.sort((p,q)=>p-q)[a.length>>1];for(let j=0;j<60;j++){const y=Math.round(V(.05+.9*(j+.5)/60)),at=u=>{const i=y*W+iu(u);return(br[i-1]+br[i]+br[i+1])/3},pa=[],de=[];for(let u=.015;u<.07;u+=.003)pa.push(at(u));for(let u=-RIM+.004;u<-.035;u+=.003)de.push(at(u));const A=md(pa),D=md(de);if(A-D<28)continue;
-      for(let u=-RIM+.004;u<.05;u+=.002)if(at(u)>A-(A-D)*.25&&at(u+.005)>A-(A-D)*.25){hit.push(u);break}}
-    if(hit.length<30)return 0;hit.sort((p,q)=>p-q);return Math.max(0,Math.min(.04,hit[Math.floor(hit.length*.9)]+.003))};
-  out.trim=o.gut==="L"?[0,trim(false)]:o.gut==="R"?[trim(true),0]:[0,0];
+  for(let t=0;t<160;t++)smooth(false);smooth(true);out.bg=new Uint8Array(BGW*BGH*4);for(let i=0;i<BGW*BGH;i++){for(let q=0;q<3;q++)out.bg[i*4+q]=Math.max(20,Math.min(255,bg[i*3+q]));out.bg[i*4+3]=kn[i]?255:0}{const d=[];for(let i=0;i<P.length;i+=3)d.push(l[P[i]]/Math.max(1,cl[P[i]]));d.sort((a,b)=>a-b);out.dark=d.length>100?Math.max(.07,Math.min(.45,d[d.length*.12|0]*.85)):.07}
   /* --- 曲がり --- */
   if(!o.gut)return out;
-  const et=paperEdge(br,W,H,U,V,gOf,true),eb=paperEdge(br,W,H,U,V,gOf,false),z=[0,0,0],k0=[...(et?et.slice(1):z),...(eb?eb.slice(1):z)],c0=[et?et[0]:0,eb?eb[0]:0];
+  const cb=spread2(spread2(br,W,H,6,1),W,H,6,-1),et=paperEdge(cb,W,H,U,V,gOf,true),eb=paperEdge(cb,W,H,U,V,gOf,false),z=[0,0,0],k0=[...(et?et.slice(1):z),...(eb?eb.slice(1):z)],c0=[et?et[0]:0,eb?eb[0]:0];
   const step=Math.max(1,P.length/9000),N=Math.floor(P.length/step),pt={n:N,a:new Float32Array(N),b:new Float32Array(N),e:new Float32Array(N),y:new Float32Array(N)};for(let i=0;i<N;i++){const p=P[Math.floor(i*step)],f=basis(gOf(uOf(p%W)));pt.a[i]=f[0];pt.b[i]=f[1];pt.e[i]=f[2];pt.y[i]=vOf(p/W|0)}
   let k=k0,how="ふち";const zero=[0,0,0,0,0,0];
   if(N>1500){const s0=keen(pt,zero,[0,0],700,1);const tries=[refine(pt,k0,c0,!!(et&&eb))];if(et||eb)tries.push(refine(pt,zero,[0,0],false));
@@ -789,22 +834,24 @@ function warp(bm,q,fin){try{
   if(!GLW||GLW.gl.isContextLost()){const c=mkc(1,1),gl=c.getContext("webgl",{preserveDrawingBuffer:true,antialias:false});if(!gl)return null;
     const sh=(t,x)=>{const o=gl.createShader(t);gl.shaderSource(o,x);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))console.warn(gl.getShaderInfoLog(o));return o},p=gl.createProgram();
     gl.attachShader(p,sh(gl.VERTEX_SHADER,"attribute vec2 p;attribute vec3 c;varying highp vec2 v;varying highp vec3 k;void main(){v=vec2(p.x,1.-p.y);k=c;gl_Position=vec4(p*2.-1.,0,1);}"));
-    gl.attachShader(p,sh(gl.FRAGMENT_SHADER,`precision highp float;varying highp vec2 v;varying highp vec3 k;uniform mat3 m;uniform sampler2D t,bg,mk;uniform vec2 px;uniform float on,rim;
+    gl.attachShader(p,sh(gl.FRAGMENT_SHADER,`precision highp float;varying highp vec2 v;varying highp vec3 k;uniform mat3 m;uniform sampler2D t,bg,mk;uniform vec2 px;uniform float on,rim,dk;
 vec3 at(vec2 o){vec2 a=v+o*px;vec3 s=m*vec3(k.x+o.x*px.x,mix(k.y,k.z,a.y),1.);return texture2D(t,s.xy/s.z).rgb;}
 void main(){vec3 c=at(vec2(0.));if(on>.5){vec2 a=vec2(k.x,mix(k.y,k.z,v.y));
  vec3 n=(at(vec2(1.3,0.))+at(vec2(-1.3,0.))+at(vec2(0.,1.3))+at(vec2(0.,-1.3)))*.25;vec3 f=c-n;float e=dot(f,vec3(.3,.59,.11));c+=clamp(e*1.1,-.16,.16);
- vec3 b=texture2D(bg,a).rgb;float h=texture2D(mk,(a+rim)/(1.+2.*rim)).r;c=mix(c,b,smoothstep(.15,.6,h));
- c=c/max(b,vec3(.12));float l=dot(c,vec3(.3,.59,.11));float l2=clamp((l-.07)/.87,0.,1.);l2=mix(l2,l2*l2*(3.-2.*l2),.35);c=c*(l2/max(l,.02));}
+ vec4 B=texture2D(bg,a);vec3 b=B.rgb;float k0=mix(.07,dk,B.a);float h=texture2D(mk,(a+rim)/(1.+2.*rim)).r;c=mix(c,b,smoothstep(.15,.6,h));
+ c=c/max(b,vec3(.12));float l=dot(c,vec3(.3,.59,.11));float l2=clamp((l-k0)/(.93-k0),0.,1.);l2=mix(l2,l2*l2*(3.-2.*l2),.35);c=c*(l2/max(l,.02));}
  gl_FragColor=vec4(clamp(c,0.,1.),1.);}`));
     gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))return null;gl.useProgram(p);gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());const a=gl.getAttribLocation(p,"p"),b=gl.getAttribLocation(p,"c");gl.enableVertexAttribArray(a);gl.enableVertexAttribArray(b);gl.vertexAttribPointer(a,2,gl.FLOAT,false,20,0);gl.vertexAttribPointer(b,3,gl.FLOAT,false,20,8);
-    const u={};for(const n of ["m","t","bg","mk","px","on","rim"])u[n]=gl.getUniformLocation(p,n);GLW={c,gl,u}}
+    const u={};for(const n of ["m","t","bg","mk","px","on","rim","dk"])u[n]=gl.getUniformLocation(p,n);GLW={c,gl,u}}
   const{c,gl,u}=GLW,lim=gl.getParameter(gl.MAX_TEXTURE_SIZE);if(Math.max(bm.width,bm.height,w0,h0)>lim)return null;while(gl.getError()){}
   const tex=(n,f)=>{const t=gl.createTexture();gl.activeTexture(gl.TEXTURE0+n);gl.bindTexture(gl.TEXTURE_2D,t);for(const[a,v]of[[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE],[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR]])gl.texParameteri(gl.TEXTURE_2D,a,v);f();return t};
   const M=quadMap(q.map(([x,y])=>[x/bm.width,y/bm.height])),T=[tex(0,()=>gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,gl.RGB,gl.UNSIGNED_BYTE,bm))];gl.uniform1i(u.t,0);gl.uniform1i(u.bg,1);gl.uniform1i(u.mk,2);gl.uniform1f(u.rim,RIM);gl.uniformMatrix3fv(u.m,false,M);
   /* cols＝[出す絵の横位置, 四隅の中の横位置, 上の線, 下の線] の並び */
-  const draw=(w,h,cols,on)=>{c.width=w;c.height=h;gl.viewport(0,0,w,h);const a=[];for(const[x,...k]of cols)a.push(x,0,...k,x,1,...k);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(a),gl.DYNAMIC_DRAW);gl.uniform2f(u.px,1/w,1/h);gl.uniform1f(u.on,on?1:0);gl.drawArrays(gl.TRIANGLE_STRIP,0,cols.length*2)};
+  const draw=(w,h,cols,on)=>{c.width=w;c.height=h;gl.viewport(0,0,w,h);const a=[];for(const[x,...k]of cols)a.push(x,0,...k,x,1,...k);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(a),gl.DYNAMIC_DRAW);gl.uniform2f(u.px,1/w,1/h);gl.uniform1f(u.on,on?1:0);gl.uniform1f(u.dk,s?.dark||.07);gl.drawArrays(gl.TRIANGLE_STRIP,0,cols.length*2)};
   const take=(w,h)=>{const o=mkc(w,h),g=o.getContext("2d",{willReadFrequently:w*h<1e6});g.imageSmoothingQuality="high";g.drawImage(c,0,0,w,h);return o};
   const plain=[[0,0,0,1],[1,1,0,1]];let s=null,w=w0,h=h0,cols=plain;
+  if(fin&&fin.gut&&!fin.again)try{const H=640,W=Math.round(H*w0/h0),e=1+RIM;draw(W*2,H*2,[[0,-RIM,-RIM,e],[1,e,-RIM,e]],false);const pc=take(W,H),left=fin.gut==="R",c1=sideEdge(darkest(pc),W,H,left);pc.width=1;
+    if(c1){const P=(u,v)=>{const z=M[2]*u+M[5]*v+1;return[(M[0]*u+M[3]*v+M[6])/z*bm.width,(M[1]*u+M[4]*v+M[7])/z*bm.height]},at=v=>{const t=c1[0]+c1[1]*v+.003;return left?t:1-t},n=left?[P(at(0),0),q[1],q[2],P(at(1),1)]:[q[0],P(at(0),0),P(at(1),1),q[3]];T.forEach(t=>gl.deleteTexture(t));return warp(bm,n,{...fin,again:1})}}catch(e){console.warn(e)}
   if(fin)try{const H=640,W=Math.round(H*w0/h0),e=1+RIM;draw(W*2,H*2,[[0,-RIM,-RIM,e],[1,e,-RIM,e]],false);const pc=take(W,H);
     const ph=(x,y)=>{const z=M[2]*x+M[5]*y+1;return z>0?[(M[0]*x+M[3]*y+M[6])/z,(M[1]*x+M[4]*y+M[7])/z]:[-1,-1]},inside=(x,y)=>{const[a,b]=ph(x,y);return a>0&&b>0&&a<1&&b<1};
     let cu=.5,bd=9;for(let y=-10;y<=20;y++)for(let x=-30;x<=40;x++){const[a,b]=ph(x/10,y/10),r=Math.hypot(a-.5,b-.5);if(r<bd){bd=r;cu=x/10}}
@@ -829,7 +876,7 @@ async function finishAll(bm,specs){const out=[];for(const s of specs){const c=wa
 /* 仕上げは裏側で行い、撮影を待たせない。裏側が使えない端末では画面側で行う */
 let crew=null;
 function inCrew(bm,specs){if(crew===null)try{if(typeof OffscreenCanvas==="undefined")throw 0;
-    const src=`const RIM=${RIM},COLS=${COLS},BGW=${BGW},BGH=${BGH};let GLW=null;`+[basis,solve,paperEdge,keen,refine,study,warp,quadMap,spread2,mkc,encode,pack,finishAll].map(f=>f.toString()).join("\n")+`;onmessage=async e=>{const{bm,specs}=e.data;try{const out=await finishAll(bm,specs);if(out.includes(null))postMessage({out,bm},[bm]);else{bm.close();postMessage({out})}}catch(x){postMessage({out:null,bm},[bm])}}`,u=URL.createObjectURL(new Blob([src],{type:"text/javascript"}));crew={w:new Worker(u),last:Promise.resolve()}}catch{crew=false}
+    const src=`const RIM=${RIM},COLS=${COLS},BGW=${BGW},BGH=${BGH};let GLW=null;`+[basis,solve,paperEdge,keen,refine,study,warp,quadMap,spread2,mkc,encode,pack,finishAll,tint,edgeAt,fitEdge,sideEdge,darkest].map(f=>f.toString()).join("\n")+`;onmessage=async e=>{const{bm,specs}=e.data;try{const out=await finishAll(bm,specs);if(out.includes(null))postMessage({out,bm},[bm]);else{bm.close();postMessage({out})}}catch(x){postMessage({out:null,bm},[bm])}}`,u=URL.createObjectURL(new Blob([src],{type:"text/javascript"}));crew={w:new Worker(u),last:Promise.resolve()}}catch{crew=false}
   if(!crew)return finishAll(bm,specs).then(out=>({out,bm}));
   const run=()=>new Promise((ok,ng)=>{crew.w.onmessage=e=>ok(e.data);crew.w.onerror=e=>{crew=false;ng(new Error(e.message||"仕上げが止まりました"))};crew.w.postMessage({bm,specs},[bm])});
   const p=crew.last.then(run);crew.last=p.catch(()=>{});return p}
