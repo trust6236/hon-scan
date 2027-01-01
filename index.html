@@ -415,7 +415,7 @@ function sound(kind){try{ac=ac||new AudioContext();if(ac.state==="suspended")ac.
   else{const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=220;g.gain.value=.25;o.connect(g).connect(ac.destination);o.start(t);o.stop(t+.35)}}catch{}}
 document.addEventListener("pointerdown",()=>sound(0),{once:true});
 
-/* ----- 自動シャッター：めくられた → だいたい落ち着いた → 1・2・3・カシャ -----
+/* ----- 自動シャッター：めくられた → だいたい落ち着いた → 本が枠に入っている → 1・2・3・カシャ -----
    手持ちの揺れに強くするため、明るさの差ではなく「文字の模様が同じか」で比べる。
    画面を 12×9 のマスに分け、揺れの分だけ位置を合わせてから、模様が変わったマスの割合（0〜1）を出す。
    実測：手持ちで大きく揺れても 0〜0.02、手を添えると 0.05〜0.12、次のページは 0.15 以上、めくっている最中は 0.2〜0.4 */
@@ -425,7 +425,7 @@ const CALM=.08,   /* 直前の絵との違いがこれ以下なら「落ち着�
       NEXT=.13,   /* 前に撮ったページとこれ以上違えば、次のページ */
       SWEEP=.25,  /* めくっている最中と言い切れる違い */
       SAME=.05;   /* これより違わなければ同じページ */
-const FW=192,FH=144,QW=48,QH=36,BL=16;
+const PW=96,PH=72,FW=192,FH=144,QW=48,QH=36,BL=16;
 const sm=document.createElement("canvas");sm.width=FW*2;sm.height=FH*2;const sg=sm.getContext("2d",{willReadFrequently:true});
 let prev=null,lastSig=null,lastFull=null,fresh=true,told=0,turned=true,hot=0,swept=0,calmAt=0,quiet=0,msgUntil=0;
 function resetWatch(){dropCount();prev=null;turned=true;fresh=true;hot=swept=calmAt=0;quiet=performance.now()+400}
@@ -434,17 +434,17 @@ function tick(n){if(n===told)return;told=n;const c=$("count");show(c,n>0);if(!n)
 /* 「1・2・3・カシャ」を同じ間隔で鳴らす。カメラは頼んでから撮れるまで時間がかかるので、
    前回までにかかった時間 lag の分だけ先に頼み、4拍目ちょうどに音を鳴らす */
 let C=null,noDrop=false,lag=Math.min(2000,+localStorage.hon_scan_lag||700);
-function startCount(from){const beat=PACES[pace][1]/3,c=C={from,due:performance.now()+beat*3,fired:false,bad:0,t:[]};tick(1);
+function startCount(from){const beat=PACES[pace][1]/3,c=C={from,due:performance.now()+beat*3,fired:false,bad:0,out:0,t:[]};tick(1);
   const at=(ms,f)=>c.t.push(setTimeout(()=>{if(C===c)f()},ms));
   at(beat,()=>tick(2));at(beat*2,()=>tick(3));at(Math.max(0,beat*3-lag),()=>{c.fired=true;shoot(c)})}
 function dropCount(){if(C){C.t.forEach(clearTimeout);C=null}tick(0)}
-/* いまの絵。f＝模様を比べる細かい絵、c＝位置合わせ用の粗い絵、sd＝明暗の幅（真っ暗かどうか） */
+/* いまの絵。f＝模様を比べる細かい絵、c＝位置合わせ用の粗い絵、u＝紙を見分ける絵（赤緑青のいちばん暗い値。木の机は暗く、紙は明るく出る）、sd＝明暗の幅（真っ暗かどうか） */
 function look(full){const W=FW*2,H=FH*2;full?sg.drawImage(video,0,0,W,H):sg.drawImage(video,S.x0*camW,S.y0*camH,(S.x1-S.x0)*camW,(S.y1-S.y0)*camH,0,0,W,H);return read()}
 function read(){const W=FW*2,H=FH*2;
-  const d=sg.getImageData(0,0,W,H).data,f=new Float32Array(FW*FH),c=new Float32Array(QW*QH);
-  for(let y=0,i=0;y<H;y++)for(let x=0;x<W;x++,i+=4)f[(y>>1)*FW+(x>>1)]+=(d[i]*77+d[i+1]*150+d[i+2]*29)/1024;
+  const d=sg.getImageData(0,0,W,H).data,f=new Float32Array(FW*FH),c=new Float32Array(QW*QH),u=new Float32Array(FW*FH),rgb=new Float32Array(PW*PH*3);
+  for(let y=0,i=0;y<H;y++)for(let x=0;x<W;x++,i+=4){const j=((y>>2)*PW+(x>>2))*3;rgb[j]+=d[i]/16;rgb[j+1]+=d[i+1]/16;rgb[j+2]+=d[i+2]/16;u[(y>>1)*FW+(x>>1)]+=Math.min(d[i],d[i+1],d[i+2])/4;f[(y>>1)*FW+(x>>1)]+=(d[i]*77+d[i+1]*150+d[i+2]*29)/1024}
   for(let y=0;y<FH;y++)for(let x=0;x<FW;x++)c[(y>>2)*QW+(x>>2)]+=f[y*FW+x]/16;
-  let m=0,q=0;for(const v of c){m+=v;q+=v*v}m/=c.length;return{f,c,sd:Math.sqrt(Math.max(0,q/c.length-m*m))}}
+  let m=0,q=0;for(const v of c){m+=v;q+=v*v}m/=c.length;return{f,c,u,rgb,sd:Math.sqrt(Math.max(0,q/c.length-m*m))}}
 function changed(a,b,TH){
   let best=1e9,gx=0,gy=0; /* まず全体のずれを探す */
   for(let dy=-4;dy<=4;dy++)for(let dx=-4;dx<=4;dx++){let m=0,q=0,n=0;for(let y=4;y<QH-4;y++)for(let x=4;x<QW-4;x++){const e=a.c[y*QW+x]-b.c[(y+dy)*QW+x+dx];m+=e;q+=e*e;n++}const v=q/n-(m/n)**2;if(v<best){best=v;gx=dx*4;gy=dy*4}}
@@ -456,6 +456,50 @@ function changed(a,b,TH){
       const vb=qb/N-(sb/N)**2,n=(ab/N-sa*sb/N/N)/Math.sqrt(Math.max(1e-6,va*vb));if(!dx&&!dy)vb0=vb;if(n>top)top=n}
     if(!ok)continue;if(va>36){tot++;if(top<TH)ch++}else if(vb0>100){tot++;ch++}}
   return tot<4?0:ch/tot}
+/* ----- 本が枠に入っているか。入っていれば ""、だめなら理由の文を返す -----
+   カメラの絵全体を明るい所（紙）と暗い所（机）に分け、紙のある範囲を見る。
+   見開き：左右2ページ分の横幅がある／とじ目が点線から大きくずれていない／枠の外へ切れていない。
+   1ページ：表紙は暗いことも色つきのこともあるので「画面のふちと色が違う物」を本とみなす。開いた本の片側だけを撮ることもあるので、1辺のはみ出しは許す。
+   白い机などで紙と机を分けられないときは、左右に文字や絵があれば通す。loose は数えている途中用で、少し甘く見る */
+function place(s,loose){
+  const t=loose?1.5:1,at=(x,y)=>y*PW+x;let g=new Float32Array(PW*PH);
+  for(let y=0;y<PH;y++)for(let x=0;x<PW;x++){const i=y*2*FW+x*2;g[at(x,y)]=Math.max(s.u[i],s.u[i+1],s.u[i+FW],s.u[i+FW+1])}
+  const one=mode==="single",V=vert(),rim=(x,y)=>x<2||y<2||x>=PW-2||y>=PH-2;
+  if(one){const ring=[[],[],[]];for(let y=0;y<PH;y++)for(let x=0;x<PW;x++)if(rim(x,y))for(let k=0;k<3;k++)ring[k].push(s.rgb[at(x,y)*3+k]);
+    const bg=ring.map(a=>a.sort((p,q)=>p-q)[a.length>>1]);for(let i=0;i<g.length;i++)g[i]=Math.max(...bg.map((v,k)=>Math.abs(s.rgb[i*3+k]-v)))}
+  const pass=(src,f)=>{const o=new Float32Array(src.length);for(let y=0;y<PH;y++)for(let x=0;x<PW;x++){let v=src[at(x,y)];for(let j=Math.max(0,y-2);j<=Math.min(PH-1,y+2);j++)for(let i=Math.max(0,x-2);i<=Math.min(PW-1,x+2);i++)v=f(v,src[at(i,j)]);o[at(x,y)]=v}return o};
+  g=pass(pass(g,Math.max),Math.min); /* 文字を紙の色で埋める */
+  const h=new Float64Array(256);let sum=0;for(const v of g){const k=Math.max(0,Math.min(255,v|0));h[k]++;sum+=k}
+  let th=0,best=-1,n0=0,s0=0,gap=0,few=0;const N=g.length;
+  for(let k=0;k<255;k++){n0+=h[k];s0+=k*h[k];if(!n0||n0===N)continue;const d=(sum-s0)/(N-n0)-s0/n0,v=n0*(N-n0)*d*d;if(v>best){best=v;th=k+1;gap=d;few=Math.min(n0,N-n0)/N}}
+  let rp=0,rn=0;if(!one)for(let y=0;y<PH;y++)for(let x=0;x<PW;x++)if(rim(x,y)){rn++;if(g[at(x,y)]>=th)rp++}
+  if(gap<(one?25:35)||few<.04||rp>rn*.8){ /* 紙と机を分けられない（白い机など）。文字や絵のある場所で見る */
+    const half=[[0,0],[0,0]],edge=[0,0];for(let Y=0;Y<FH;Y+=BL)for(let X=0;X<FW;X+=BL){const cx=(X+BL/2)/FW,cy=(Y+BL/2)/FH;
+      let a=0,q=0;for(let y=0;y<BL;y++)for(let x=0;x<BL;x++){const v=s.f[(Y+y)*FW+X+x];a+=v;q+=v*v}a/=BL*BL;const hit=q/BL/BL-a*a>80?1:0;
+      if(!X||!Y||X===FW-BL||Y===FH-BL){edge[0]+=hit;edge[1]++}if(cx<S.x0||cx>S.x1||cy<S.y0||cy>S.y1)continue;
+      const o=half[one||(V?cx:cy)<S.mid?0:1];o[1]++;o[0]+=hit}
+    if(!one&&edge[0]>edge[1]*.25*t)return"本がはみ出しています";
+    return half.every(o=>!o[1]||o[0]/o[1]>=.25/t)?"":"本が見えません"}
+  const M=(x,y)=>g[at(Math.max(0,Math.min(PW-1,x)),Math.max(0,Math.min(PH-1,y)))]>=th;
+  /* 紙のある範囲（列・行ごとの紙の量が、いちばん多い所の4割以上） */
+  const range=(n,m,f)=>{const c=[];for(let i=0;i<n;i++){let k=0;for(let j=0;j<m;j++)if(f(i,j))k++;c.push(k)}const top=Math.max(...c)*.4;let a=0,b=n-1;while(a<b&&c[a]<top)a++;while(b>a&&c[b]<top)b--;return[a/n,(b+1)/n]};
+  const X=range(PW,PH,(i,j)=>M(i,j)),Y=range(PH,PW,(i,j)=>M(j,i)),A=V?X:Y,B=V?Y:X,a0=V?S.x0:S.y0,a1=V?S.x1:S.y1,b0=V?S.y0:S.x0,b1=V?S.y1:S.x1;
+  /* 枠の外 3% の所まで紙が続いていれば、その辺は切れている */
+  const side=(f,n,lo,hi)=>{let k=0,m=0;for(let i=Math.round(lo*n);i<hi*n;i++){m++;if(f(i))k++}return k/m>.5*(loose?1.3:1)},px=v=>Math.floor(v*PW),py=v=>Math.floor(v*PH);
+  const cutAt=[side(i=>M(px(S.x0-.03),i)&&M(px(S.x0+.02),i),PH,S.y0,S.y1),side(i=>M(i,py(S.y0-.03))&&M(i,py(S.y0+.02)),PW,S.x0,S.x1),
+    side(i=>M(px(S.x1+.03),i)&&M(px(S.x1-.02),i),PH,S.y0,S.y1),side(i=>M(i,py(S.y1+.03))&&M(i,py(S.y1-.02)),PW,S.x0,S.x1)];
+  const name=i=>"左上右下"[(i-S.rot/90+4)%4],cuts=[0,1,2,3].filter(i=>cutAt[i]);
+  if(cuts.length>=2)return"本がはみ出しています";
+  if(one){const inn=(r,a,b)=>(Math.min(r[1],b)-Math.max(r[0],a))/(b-a);return inn(X,S.x0,S.x1)<.4/t||inn(Y,S.y0,S.y1)<.4/t?"本が枠に入っていません":""}
+  if(cuts.length)return`${name(cuts[0])}が切れています`;
+  const w=A[1]-A[0],ht=B[1]-B[0],off=(A[0]+A[1])/2-S.mid;
+  if(w<.4*(a1-a0)/t&&ht<.4*(b1-b0)/t)return"本が小さすぎます";
+  if(w*(V?camW:camH)<ht*(V?camH:camW)*.95/t)return"片側のページしか見えません";
+  if(Math.abs(off)>.1*w*t)return`本が${name(V?(off<0?0:2):(off<0?1:3))}に寄っています`;
+  if(w<.45*(a1-a0)/t)return"本が小さすぎます";
+  return""}
+/* 数えている途中で本が枠から外れたら、数えるのをやめる（3回続いたときだけ） */
+function slipped(){const why=place(look(true),true);if(!why){C.out=0;return false}if(++C.out<3)return false;dropCount();calmAt=0;prev=null;msgUntil=performance.now()+700;status(why);return true}
 /* 前に撮ったページから変わったかを見張る。保存している間も呼ばれる */
 function follow(s,calm){if(turned||!lastSig||s.sd<lastSig.sd*.4)return;const c=changed(lastSig,s,.7);
   hot=c>=NEXT?hot+1:0;if(c>=SWEEP)swept++;
@@ -464,7 +508,7 @@ function follow(s,calm){if(turned||!lastSig||s.sd<lastSig.sd*.4)return;const c=c
 function watch(){
   if(!stream||!camW||video.readyState<2)return;const now=performance.now();
   if(busy){ /* 頼んだあと音が鳴るまでにめくられたら、その写真は使わず数え直す。撮影中に画面が暗くなる端末があるので、暗い絵は無視する */
-    if(C?.fired&&!noDrop){const s=look();if(s.sd<C.from.sd*.4||changed(C.from,s,.5)<BREAK)C.bad=0;else if(++C.bad>=2){dropCount();noDrop=true;calmAt=0;prev=null;status("動いています…")}}
+    if(C?.fired&&!noDrop){const s=look();if(s.sd<C.from.sd*.4)C.bad=C.out=0;else if(changed(C.from,s,.5)<BREAK){C.bad=0;if(slipped())noDrop=true}else if(++C.bad>=2){dropCount();noDrop=true;calmAt=0;prev=null;status("動いています…")}}
     else if(!C&&!turned&&now>=quiet)follow(look(),false);
     return}
   if(framing)return status(mode==="single"?"黄色い枠をページに合わせます":"黄色い枠を本に、点線をとじ目に合わせます");
@@ -472,7 +516,7 @@ function watch(){
   if(!auto)return status(`${count}ページ・丸いボタンで撮ります`);
   if(now<quiet)return;
   const s=look();
-  if(C){if(changed(C.from,s,.5)<BREAK)C.bad=0;else if(++C.bad>=2){dropCount();calmAt=0;prev=s;status("動いています…")}return}
+  if(C){if(changed(C.from,s,.5)<BREAK){C.bad=0;slipped()}else if(++C.bad>=2){dropCount();calmAt=0;prev=s;status("動いています…")}return}
   /* 撮り方や枠を変えた直後：さっき撮ったのと同じ場面なら、めくるまで待つ */
   if(fresh){fresh=false;if(lastFull){turned=changed(lastFull,look(true),.7)>=NEXT;lastSig=turned?null:s}}
   if(!prev){prev=s;return}
@@ -483,6 +527,7 @@ function watch(){
   if(!turned){if(now>msgUntil)status(`${count}ページ・めくってください`);return}
   if(!ok){if(now>msgUntil)status("動いています…");return}
   if(lastSig&&changed(lastSig,s,.7)<SAME){turned=false;hot=swept=0;return}
+  const why=place(look(true));if(why){status(why);return} /* 本が枠に入るまで数え始めない */
   status("そのまま…",true);startCount(s);
 }
 
