@@ -54,6 +54,7 @@ input[type=text]:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 
 .row{display:flex;gap:10px}.row>*{flex:1;min-width:0}
 .stack>*+*{margin-top:12px}
 .seg{display:flex;border:1.5px solid var(--line);border-radius:12px;overflow:hidden;background:var(--raised)}
+.seg.need{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}.note.warn{color:var(--accent);font-weight:700;margin-top:8px}
 .seg button{flex:1;min-height:48px;border:0;background:none;color:var(--soft);font:600 14px inherit;font-family:inherit;line-height:1.35;padding:8px;cursor:pointer;transition:background .15s}
 .seg button[aria-pressed=true]{background:var(--accent);color:var(--on-accent)}
 .note{font-size:13px;color:var(--soft);margin:0}
@@ -90,7 +91,8 @@ progress{width:100%;height:10px;accent-color:var(--accent)}
 #status{position:absolute;left:50%;top:max(12px,env(safe-area-inset-top));transform:translateX(-50%);background:rgba(0,0,0,.68);padding:7px 16px;border-radius:99px;font-weight:700;font-size:15px;width:max-content;max-width:92%;text-align:center;pointer-events:none}
 #status.ok{color:var(--ok)}
 #count{position:absolute;left:50%;top:50%;width:150px;height:150px;margin:-75px 0 0 -75px;border-radius:50%;background:rgba(0,0,0,.6);color:var(--guide);display:grid;place-items:center;font-size:96px;line-height:1;pointer-events:none}
-#cMode{display:flex;border:1px solid var(--cam-line);border-radius:12px;overflow:hidden}
+#cDir{flex:none;width:112px}
+#cMode{flex:1;display:flex;border:1px solid var(--cam-line);border-radius:12px;overflow:hidden}
 #cMode button{flex:1;min-height:46px;border:0;background:var(--cam-btn);color:var(--cam-ink);font:700 15px inherit;font-family:inherit;cursor:pointer}
 #cMode button[aria-pressed=true]{background:var(--cam-ink);color:var(--cam-bg)}
 #cMode button:disabled{opacity:.5}
@@ -103,7 +105,7 @@ progress{width:100%;height:10px;accent-color:var(--accent)}
 #camerr{position:absolute;inset:0;display:grid;place-content:center;text-align:center;padding:28px;background:var(--cam-bg);gap:14px;white-space:pre-line}
 @media (orientation:landscape) and (max-height:600px){
   #cam{flex-direction:row}.bar{width:236px;flex:none;justify-content:center;padding:12px max(12px,env(safe-area-inset-right)) 12px 12px}
-  .bar .tools{flex-wrap:wrap}.bar .tools .cb{flex:1 1 45%}
+  .bar .tools{flex-wrap:wrap}.bar .tools .cb{flex:1 1 45%}.bar .tools #cDir{flex:0 0 72px}#cMode button{font-size:14px;padding:0}
 }
 /* 1ページ表示 */
 #viewer{position:fixed;inset:0;background:var(--cam-bg);color:var(--cam-ink);z-index:9;display:flex;flex-direction:column}
@@ -121,11 +123,11 @@ dialog p{margin:0 0 18px;white-space:pre-line}
 <body>
 
 <main class="page" id="home" hidden>
-  <header class="top"><h1>本スキャン</h1><p class="sub" id="homeSub"></p></header>
+  <header class="top"><h1>本スキャン</h1><p class="sub" id="homeSub"></p><p class="sub" id="homeFree" hidden></p></header>
   <section class="card stack">
     <div><label class="f" for="newTitle">本の名前</label><input type="text" id="newTitle" placeholder="例：加賀市の歴史" autocomplete="off"></div>
     <div><span class="f" style="display:block;font-size:13px;font-weight:600;color:var(--soft);margin-bottom:6px">読む順番</span>
-      <div class="seg" id="newDir"><button data-v="rtl" aria-pressed="true">縦書き<br>右ページから</button><button data-v="ltr" aria-pressed="false">横書き<br>左ページから</button></div></div>
+      <div class="seg" id="newDir"><button data-v="rtl" aria-pressed="false">縦書き<br>右ページから</button><button data-v="ltr" aria-pressed="false">横書き<br>左ページから</button></div><p class="note warn" id="dirNote" role="alert" hidden>縦書きか横書きかを選んでください。</p></div>
     <button class="btn main" id="newBtn">撮影をはじめる</button>
   </section>
   <section class="card" id="listCard"><h2>撮った本</h2><div class="bhead"><span></span><span>名前</span><span>ページ</span></div><div id="bookList"></div></section>
@@ -135,10 +137,11 @@ dialog p{margin:0 0 18px;white-space:pre-line}
   <header class="top"><button class="back" id="bkBack">‹ 本の一覧</button><h1 id="bkTitle"></h1><p class="sub" id="bkSub"></p></header>
   <section class="card stack">
     <button class="btn main" id="bkCam">続きを撮る</button>
-    <div class="row"><button class="btn" id="bkPdf">PDFにする</button><button class="btn" id="bkEdit">名前・順番</button></div>
+    <div class="row"><button class="btn" id="bkPdf">PDFにする</button><button class="btn" id="bkEdit">名前・順番・容量</button></div>
     <div id="editBox" class="stack" hidden>
       <div><label class="f" for="edTitle">本の名前</label><input type="text" id="edTitle" autocomplete="off"></div>
       <div class="seg" id="edDir"><button data-v="rtl">縦書き<br>右ページから</button><button data-v="ltr">横書き<br>左ページから</button></div>
+      <div id="rawBox" class="stack"></div>
       <button class="btn danger" id="bkDel">この本をスマホから消す</button>
     </div>
     <div id="pdfBox" class="stack" hidden></div>
@@ -165,7 +168,7 @@ dialog p{margin:0 0 18px;white-space:pre-line}
     <div id="camerr" hidden></div>
   </div>
   <div class="bar">
-    <div id="cMode"><button data-v="single">1ページ</button><button data-v="spread">見開き</button></div>
+    <div class="tools"><div id="cMode"><button data-v="single">1ページ</button><button data-v="spread">見開き</button></div><button class="cb" id="cDir"></button></div>
     <div class="tools">
       <button class="cb" id="cFrame" aria-pressed="false">枠合わせ</button>
       <button class="cb" id="cRot">本の向き</button>
@@ -218,7 +221,9 @@ let urls=[];const url=b=>{const u=URL.createObjectURL(b);urls.push(u);return u};
 const freeUrls=()=>{urls.forEach(URL.revokeObjectURL);urls=[]};
 function seg(el,v,cb){[...el.children].forEach(b=>{b.setAttribute("aria-pressed",b.dataset.v===v);
   b.onclick=()=>{[...el.children].forEach(x=>x.setAttribute("aria-pressed",x===b));cb(b.dataset.v)}})}
-const MB=n=>(n/1048576).toFixed(n<10485760?1:0)+"MB";
+const MB=n=>n>=1073741824?(n/1073741824).toFixed(1)+"GB":(n/1048576).toFixed(n<10485760?1:0)+"MB";
+/* 1ページがスマホで使う大きさ。仕上げた絵・小さな見本・元の写真の合計 */
+const rawSize=ps=>ps.reduce((a,p)=>a+(p.raw?.blob.size||0),0),allSize=ps=>rawSize(ps)+ps.reduce((a,p)=>a+p.blob.size+(p.thumb?.size||0),0);
 
 /* ===== 画面の切り替え（戻るボタンが効くように # を使う） ===== */
 let cur=null,pages=[];
@@ -239,30 +244,35 @@ async function route(){
 addEventListener("hashchange",route);
 
 /* ===== 本の一覧 ===== */
-let newDir="rtl";
+let newDir=null; /* 選び忘れて左右の順番が逆にならないよう、本ごとに必ず選んでもらう */
+const dirName=d=>d==="rtl"?"縦書き（右から）":"横書き（左から）";
 async function drawHome(){
-  seg($("newDir"),newDir,v=>newDir=v);
+  seg($("newDir"),newDir,v=>{newDir=v;needDir(false)});
   const bs=(await getBooks()).sort((a,b)=>b.updated-a.updated);
-  $("homeSub").textContent=bs.length?`${bs.length}冊をこのスマホに保管中`:"見開きで撮って、1冊のPDFに";
+  const sets=await Promise.all(bs.map(b=>getPages(b))),use=sets.map(allSize);
+  $("homeSub").textContent=bs.length?`${bs.length}冊をこのスマホに保管中・${MB(use.reduce((a,b)=>a+b,0))}`:"見開きで撮って、1冊のPDFに";
+  /* あとどれだけ使えるか（Chromeが教える目安。スマホの空きより少なく出ることがある） */
+  navigator.storage?.estimate?.().then(e=>{const f=e.quota-e.usage,el=$("homeFree");show(el,f>0);if(!(f>0))return;el.textContent=`この先に使える空き：約${MB(f)}`+(f<2147483648?"（残りわずか。PDFにし終えた本の「元の写真」を消すと空きます）":"")}).catch(()=>{});
   show($("listCard"),bs.length>0);
   const L=$("bookList");L.textContent="";
-  for(const b of bs){const ps=await getPages(b),r=document.createElement("button");r.className="bookrow";
+  for(const[i,b]of bs.entries()){const ps=sets[i],r=document.createElement("button");r.className="bookrow";
     const im=document.createElement(ps[0]?"img":"span");if(ps[0]){im.src=url(ps[0].blob);im.alt=""}else im.className="ph";
     const m=document.createElement("span"),t=document.createElement("b"),s=document.createElement("small");t.textContent=b.title;
-    s.textContent=new Date(b.updated).toLocaleDateString("ja-JP")+"・"+MB(ps.reduce((a,p)=>a+p.blob.size,0));m.append(t,s);
+    s.textContent=new Date(b.updated).toLocaleDateString("ja-JP")+"・"+MB(use[i]);m.append(t,s);
     const n=document.createElement("span");n.className="num";n.textContent=ps.length;
     r.append(im,m,n);r.onclick=()=>go("book/"+b.id);L.append(r)}
 }
-$("newBtn").onclick=async()=>{const d=new Date();
+const needDir=on=>{show($("dirNote"),on);$("newDir").classList.toggle("need",on)};
+$("newBtn").onclick=async()=>{if(!newDir){needDir(true);$("newDir").scrollIntoView({block:"center"});return}const d=new Date();
   const b={id:uid(),title:$("newTitle").value.trim()||`本 ${d.getMonth()+1}月${d.getDate()}日 ${d.getHours()}時${String(d.getMinutes()).padStart(2,"0")}分`,dir:newDir,updated:Date.now()};
-  await putBook(b);$("newTitle").value="";navigator.storage?.persist?.();
+  await putBook(b);newDir=null;$("newTitle").value="";navigator.storage?.persist?.();
   history.replaceState(null,"","#book/"+b.id);go("cam/"+b.id)};
 
 /* ===== 1冊の画面 ===== */
 async function drawBook(){
   pages=await getPages(cur);
   $("bkTitle").textContent=cur.title;
-  $("bkSub").textContent=`${pages.length}ページ・${cur.dir==="rtl"?"縦書き（右から）":"横書き（左から）"}`;
+  $("bkSub").textContent=`${pages.length}ページ・${dirName(cur.dir)}${pages.length?"・"+MB(allSize(pages)):""}`;
   $("bkCam").textContent=pages.length?"続きを撮る":"撮影をはじめる";$("bkPdf").disabled=!pages.length;
   $("gridNote").textContent=pages.length?"":"まだ1ページも撮っていません。";
   const g=$("grid");g.textContent="";
@@ -307,7 +317,15 @@ $("pickDel").onclick=async()=>{const gone=pages.filter(p=>picked?.has(p.id)),boo
 $("bkBack").onclick=()=>go("");
 $("bkCam").onclick=()=>go("cam/"+cur.id);
 $("bkEdit").onclick=()=>{const on=$("editBox").hidden;show($("editBox"),on);show($("pdfBox"),false);if(!on)return;
-  $("edTitle").value=cur.title;seg($("edDir"),cur.dir,async v=>{cur.dir=v;await putBook(cur);freeUrls();await drawBook();toast("読む順番を変えました")})};
+  $("edTitle").value=cur.title;drawRaw($("rawBox"),"");seg($("edDir"),cur.dir,async v=>{cur.dir=v;await putBook(cur);freeUrls();await drawBook();toast("読む順番を変えました")})};
+/* 元の写真だけを消して軽くする。いま見えているページとPDFは変わらない */
+function drawRaw(box,lead){box.textContent="";const n=rawSize(pages);if(!n)return;const b=mk("button","btn",`元の写真だけ消す（${MB(n)}空きます）`);b.onclick=()=>dropRaw();
+  box.append(mk("p","note",lead+"いま一覧に見えているページは、そのまま残ります。「元の写真」に戻すことはできなくなります。"),b)}
+async function dropRaw(){const book=cur.id,n=rawSize(pages);if(fixing)return toast("補正が終わってからお試しください");
+  if(!await ask(`「${cur.title}」の元の写真 ${MB(n)} を消します。元に戻せません。\nいま見えている${pages.length}ページは、そのまま残ります。`,"消す"))return;
+  try{await tx(["pages"],"readwrite",t=>{const q=t.objectStore("pages").index("book").openCursor(IDBKeyRange.only(book));q.onsuccess=()=>{const c=q.result;if(!c)return;if(c.value.raw){const{raw,plain,...p}=c.value;c.update({...p,tried:true})}c.continue()}});
+    if(cur?.id===book&&!$("book").hidden){show($("editBox"),false);show($("pdfBox"),false);freeUrls();await drawBook()}toast(`${MB(n)}空きました`)}
+  catch(e){console.error(e);toast("消せませんでした。もう一度お試しください")}}
 $("edTitle").onchange=async()=>{cur.title=$("edTitle").value.trim()||cur.title;await putBook(cur);$("bkTitle").textContent=cur.title;toast("名前を変えました")};
 $("bkDel").onclick=async()=>{
   if(!await ask(`「${cur.title}」の${pages.length}ページを、このスマホから消します。元に戻せません。\nドライブへ送ったPDFは消えません。`,"消す"))return;
@@ -377,6 +395,7 @@ async function drawPdf(){
   const a=mk("button","btn",`スマホに保存（1冊まとめて・${MB(whole.size)}）`);
   a.onclick=()=>{const l=document.createElement("a"),u=URL.createObjectURL(whole);l.href=u;l.download=name+".pdf";l.click();setTimeout(()=>URL.revokeObjectURL(u),120000);toast("ダウンロードに保存します")};
   box.append(a,mk("p","note",files.length>1?"大きい本は、一度に送れる大きさに分けています。1つのファイルのまま送りたいときは、スマホに保存してから、ドライブのアプリの「＋」→「アップロード」で選びます。":"「ドライブへ送る」を押したら、一覧から「ドライブ」を選びます。"));
+  const rb=mk("div","stack");box.append(rb);drawRaw(rb,"PDFを送り終えたら、スマホを軽くできます。");
 }
 
 /* ===== 撮影 ===== */
@@ -390,7 +409,7 @@ const toJpeg=(c,q)=>new Promise((ok,ng)=>c.toBlob(b=>b?ok(b):ng(new Error("画�
 function status(t,ok){const s=$("status");if(s.textContent!==t)s.textContent=t;s.classList.toggle("ok",!!ok)}
 async function startCam(rt){
   stopCam();const run=++camRun;retake=Number.isFinite(rt)?rt:null;busy=false;lastSig=lastFull=null;auto=retake===null&&localStorage.hon_scan_auto!=="0";framing=false;
-  show($("camerr"),false);status("カメラを準備しています");buttons();
+  show($("camerr"),false);status("カメラを準備しています");buttons();drawDir();
   const ps=await getPages(cur);count=ps.length;
   /* 撮り直しは元と同じ撮り方、続きは最後に使った撮り方で始める */
   const ref=retake!==null?ps.find(p=>p.shot===retake):ps.at(-1);mode=ref?.side==="S"?"single":"spread";buttons();nextShot=ps.reduce((m,p)=>Math.max(m,p.shot),0)+1;
@@ -407,6 +426,9 @@ async function startCam(rt){
   }catch(e){if(run!==camRun)return;
     camError(e.name==="NotAllowedError"?"カメラを使う許可がありません。\nアドレス欄の左の印を押し、「カメラ」を許可してください。":e.name==="NotFoundError"||e.name==="NoCam"?"使えるカメラが見つかりません。\nスマホの Chrome で開いてください。":"カメラを開けませんでした。\nほかのカメラのアプリを閉じて、もう一度お試しください。","もう一度開く")}
 }
+/* 撮影中も読む順番を見せ、押せばその場で直せる */
+function drawDir(){const r=cur.dir==="rtl",b=$("cDir");b.textContent="";b.append(r?"縦書き":"横書き",document.createElement("br"),r?"右から":"左から");b.setAttribute("aria-label",`読む順番：${dirName(cur.dir)}。押すと変わります`)}
+$("cDir").onclick=async()=>{const b=cur;b.dir=b.dir==="rtl"?"ltr":"rtl";drawDir();await putBook(b);toast(`${dirName(b.dir)}に変えました`)};
 function camError(msg,btn){auto=false;buttons();status("");const c=$("camerr");c.textContent=msg;const b=mk("button","cb",btn);b.onclick=()=>startCam(retake);c.append(b);show(c,true)}
 function stopCam(){camRun++;dropCount();clearInterval(timer);stream?.getTracks().forEach(t=>{t.onended=null;t.stop()});stream=cap=null;video.srcObject=null;camW=camH=0;wake?.release?.().catch(()=>{});wake=null;lightOk=light=false;drawLight()}
 async function keepAwake(){try{wake=await navigator.wakeLock?.request("screen")}catch{}}
