@@ -745,7 +745,7 @@ function solve(rows,ys,ws){const n=rows[0].length,A=Array.from({length:n},()=>ne
   for(let a=0;a<n;a++){let p=a;for(let b=a+1;b<n;b++)if(Math.abs(A[b][a])>Math.abs(A[p][a]))p=b;[A[a],A[p]]=[A[p],A[a]];for(let b=0;b<n;b++)if(b!==a){const k=A[b][a]/A[a][a];for(let c=a;c<=n;c++)A[b][c]-=k*A[a][c]}}
   return A.map((r,i)=>r[n]/r[i])}
 /* 紙のふち（上か下）をたどって曲がりを読む。指や物で隠れた列は外れ値として捨てる */
-function edgeAt(at,from,to,px){const d=px*(to<from?-1:1);for(let v=from;d<0?v>to:v<to;v+=d){const ref=Math.max(at(v-d*8),at(v-d*5));if(at(v)<ref*.78&&at(v+d*3)<ref*.82)return v}return null}
+function edgeAt(at,from,to,px){const d=px*(to<from?-1:1);for(let v=from;d<0?v>to:v<to;v+=d){const ref=Math.max(at(v-d*8),at(v-d*5));if(at(v)<ref*.78&&at(v+d*3)<ref*.82){const s=Math.sign(d),n=Math.round(.01/px),avg=(c,k)=>{let t=0;for(let j=2;j<2+n;j++)t+=at(c+k*j*px);return t/n};let best=null,top=0;for(let t=v+s*.028;s<0?t>to+.012:t<to-.012;t+=d){const a=avg(t,-s),b=avg(t,s),e=Math.abs(a-b)/Math.max(a,b,40);if(e>.25&&e>top){top=e;best=t}}return best??v}}return null}
 function fitEdge(rows,ys,need){if(rows.length<need)return null;let w=ys.map(()=>1),c,res;for(let k=0;k<12;k++){c=solve(rows,ys,w);res=rows.map((r,i)=>Math.abs(r.reduce((s,v,j)=>s+v*c[j],0)-ys[i]));const m=Math.max(.0012,res.slice().sort((a,b)=>a-b)[res.length>>1]);w=res.map(r=>r>m*5?0:1/(1+(r/m)**2))}
   return res.filter(r=>r<.006).length<need?null:c}
 function paperEdge(cb,W,H,U,V,gOf,top){const rows=[],ys=[];
@@ -806,10 +806,27 @@ function study(pc,ar,o){const W=pc.width,H=pc.height,d=pc.getContext("2d",{willR
     for(let s=0;s<n;s++)if(mask[s]&&!lab[s]){const st=[s],c=[];lab[s]=1;let bad=0;while(st.length){const i=st.pop();c.push(i);for(const k of [i-1,i+1,i-W,i+W])if(mask[k]&&!lab[k]){lab[k]=1;st.push(k)}}if(some)bad=over(c);if(bad>H*H*.00012){out.covered=true;for(const i of c)mask[i]=0}}
     const m2=spread2(Float32Array.from(mask),W,H,G,1);if(mask.includes(1)){out.mask=new Uint8Array(n);for(let i=0;i<n;i++)out.mask[i]=m2[i]>0?255:0}}
   if(fat)C.forEach((c,k)=>{const i=k%BGW,j=k/BGW|0;let t=0,m=0;for(let y=Math.floor(y0+j*ch);y<y0+(j+1)*ch;y+=2)for(let x=Math.floor(x0+i*cw);x<x0+(i+1)*cw;x+=2){m++;if(fat[y*W+x]>0)t++}if(t>m*.1)c.ok=false});
+  /* --- ふちの片づけ：ページの外側の三方に残った机・表紙・指先を、紙の色でぬる ---
+     外から中へたどり、外の机と色が続いている所と、そのすぐ内側の細い筋（表紙のふちなど）だけを消す。
+     外の色と続いていない太い帯（ページのふちまで刷られた見出しや写真）と、文字のある範囲には触れない */
+  function tidy(){const ex=new Float32Array(3),want=(x,y)=>{const a=Math.max(0,Math.min(BGW-1,(x-x0)/cw|0)),b=Math.max(0,Math.min(BGH-1,(y-y0)/ch|0));for(let q=0;q<3;q++)ex[q]=bg[(b*BGW+a)*3+q];return ex[0]*.3+ex[1]*.59+ex[2]*.11};
+    const off=(x,y)=>{const i=y*W+x,w=want(x,y);return cl[i]<w*.8||(d[i*4+2]+8)/(d[i*4]+8)<(ex[2]+8)/(ex[0]+8)*.86};
+    const pct=(a,p)=>a[Math.floor((a.length-1)*p)],sx=P.map(i=>i%W).sort((a,b)=>a-b),sy=P.map(i=>i/W|0).sort((a,b)=>a-b),some=P.length>150,box=some?[pct(sx,.04),pct(sx,.96),pct(sy,.03),pct(sy,.97)]:null;
+    const thin=Math.round(H*.022),run=(len,cap,at)=>{const out=at(-thin);let k=-thin,pre=0,gone=0,same=true,seenIn=o.inside(uOf(out%W),vOf(out/W|0));
+      for(;k<cap;k++){const i=at(k);if(!seenIn){if(!o.inside(uOf(i%W),vOf(i/W|0))){if(k>=0)pre=k+1;continue}seenIn=true;want(i%W,i/W|0);if((d[i*4+2]+8)/(d[i*4]+8)>=(ex[2]+8)/(ex[0]+8)*.9)same=false}if(!off(i%W,i/W|0)){if(k<0)same=false;if(k>=0&&++gone>=4)break;continue}gone=0;if(same){const j=at(Math.max(-thin,k-3));let e=0;for(let q=0;q<3;q++)e=Math.max(e,Math.abs(d[i*4+q]-d[j*4+q]));if(e>30)same=false;else if(k>=0)pre=k+1}}
+      const end=k-gone+(gone?1:0);return k>=cap?(pre<cap?pre:0):end-pre<=thin?end:pre};
+    const side=(n,cap,at)=>{const a=[];for(let t=0;t<n;t++)a.push(cap>3?run(0,cap,k=>at(t,k)):0);const m=Math.round(H*.008);return a.map((_,t)=>{const z=a.slice(Math.max(0,t-m),t+m+1).sort((p,q)=>p-q);return z[z.length*.7|0]})};
+    const m=new Uint8Array(n),G=3,w=x1-x0+1,h=y1-y0+1,far=Math.round(H*.1),lim=v=>Math.max(0,Math.min(far,Math.round(v)));
+    const put=(a,at)=>a.forEach((v,t)=>{if(v>0)for(let k=-thin*2;k<v+G;k++){const i=at(t,k);if(i>=0&&i<n)m[i]=1}});
+    const L=(t,k)=>(y0+t)*W+Math.max(0,x0+k),R=(t,k)=>(y0+t)*W+Math.min(W-1,x1-k),T=(t,k)=>Math.max(0,y0+k)*W+x0+t,B=(t,k)=>Math.min(H-1,y1-k)*W+x0+t,pad=H*.022;
+    if(o.gut!=="L")put(side(h,lim(box?box[0]-x0-pad:far),L),L);if(o.gut!=="R")put(side(h,lim(box?x1-box[1]-pad:far),R),R);
+    put(side(w,lim(box?box[2]-y0-pad:far),T),T);put(side(w,lim(box?y1-box[3]-pad:far),B),B);
+    if(m.includes(1)){out.mask=out.mask||new Uint8Array(n);for(let i=0;i<n;i++)if(m[i])out.mask[i]=255;out.tidy=true}}
   /* 紙でないます目（写真・図・指）は、まわりの紙の色でうめる */
   const bg=new Float32Array(BGW*BGH*3),kn=new Uint8Array(BGW*BGH);let avg=[0,0,0],m=0;C.forEach(c=>{if(c.ok){m++;for(let q=0;q<3;q++)avg[q]+=c.c[q]}});avg=avg.map(v=>v/m);C.forEach((c,i)=>{kn[i]=c.ok?1:0;for(let q=0;q<3;q++)bg[i*3+q]=c.ok?c.c[q]:avg[q]});
   const smooth=(all)=>{const s=bg.slice();for(let y=0;y<BGH;y++)for(let x=0;x<BGW;x++){const i=y*BGW+x;if(!all&&kn[i])continue;for(let q=0;q<3;q++){let v=0,w=0;for(const[a,b,t]of all?[[0,0,2],[1,0,1],[-1,0,1],[0,1,1],[0,-1,1]]:[[1,0,1],[-1,0,1],[0,1,1],[0,-1,1]]){const X=x+a,Y=y+b;if(X<0||Y<0||X>=BGW||Y>=BGH)continue;v+=s[(Y*BGW+X)*3+q]*t;w+=t}bg[i*3+q]=v/w}}};
   for(let t=0;t<160;t++)smooth(false);smooth(true);out.bg=new Uint8Array(BGW*BGH*4);for(let i=0;i<BGW*BGH;i++){for(let q=0;q<3;q++)out.bg[i*4+q]=Math.max(20,Math.min(255,bg[i*3+q]));out.bg[i*4+3]=kn[i]?255:0}{const d=[];for(let i=0;i<P.length;i+=3)d.push(l[P[i]]/Math.max(1,cl[P[i]]));d.sort((a,b)=>a-b);out.dark=d.length>100?Math.max(.07,Math.min(.45,d[d.length*.12|0]*.85)):.07}
+  tidy();
   /* --- 曲がり --- */
   if(!o.gut)return out;
   const cb=spread2(spread2(br,W,H,6,1),W,H,6,-1),et=paperEdge(cb,W,H,U,V,gOf,true),eb=paperEdge(cb,W,H,U,V,gOf,false),z=[0,0,0],k0=[...(et?et.slice(1):z),...(eb?eb.slice(1):z)],c0=[et?et[0]:0,eb?eb[0]:0];
