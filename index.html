@@ -377,6 +377,11 @@ function drawOv(){const o=$("ov");o.textContent="";if(!camW)return;const b=box()
   const css=getComputedStyle(document.documentElement).getPropertyValue("--guide");
   const el=(n,a,t)=>{const e=document.createElementNS("http://www.w3.org/2000/svg",n);for(const k in a)e.setAttribute(k,a[k]);if(t)e.textContent=t;o.append(e);return e};
   const X=v=>b.x+v*b.w,Y=v=>b.y+v*b.h,x0=X(S.x0),x1=X(S.x1),y0=Y(S.y0),y1=Y(S.y1);
+  /* 本を見つけているとき：左右のページの輪郭をなぞる。点線は目安 */
+  if(mode!=="single"&&!framing&&spot?.pages){const g=vert()?{x1:X(S.mid),x2:X(S.mid),y1:b.y,y2:b.y+b.h}:{x1:b.x,x2:b.x+b.w,y1:Y(S.mid),y2:Y(S.mid)};el("line",{...g,stroke:"#fff","stroke-width":1.5,"stroke-dasharray":"9 7",opacity:.55});
+    spot.pages.forEach((q,i)=>{const P=q.map(([x,y])=>[X(x),Y(y)]),cx=P.reduce((a,v)=>a+v[0],0)/4,cy=P.reduce((a,v)=>a+v[1],0)/4;
+      el("polygon",{points:P.map(v=>v.join()).join(" "),fill:css,"fill-opacity":.14,stroke:css,"stroke-width":3,"stroke-linejoin":"round"});
+      el("text",{x:cx,y:cy,fill:css,"font-size":14,"font-weight":700,"text-anchor":"middle","dominant-baseline":"middle",transform:`rotate(${S.rot===270?-90:S.rot} ${cx} ${cy})`,style:"paint-order:stroke;stroke:rgba(0,0,0,.7);stroke-width:4px"},firstIsLeft()===(i===0)?"左ページ":"右ページ")});return}
   el("path",{d:`M0 0H${b.W}V${b.H}H0ZM${x0} ${y0}V${y1}H${x1}V${y0}Z`,fill:"rgba(0,0,0,.45)"});
   el("rect",{x:x0,y:y0,width:x1-x0,height:y1-y0,fill:"none",stroke:css,"stroke-width":2});
   const m=vert()?X(S.mid):Y(S.mid);
@@ -425,10 +430,13 @@ const CALM=.08,   /* 直前の絵との違いがこれ以下なら「落ち着�
       NEXT=.13,   /* 前に撮ったページとこれ以上違えば、次のページ */
       SWEEP=.25,  /* めくっている最中と言い切れる違い */
       SAME=.05;   /* これより違わなければ同じページ */
-const PW=96,PH=72,FW=192,FH=144,QW=48,QH=36,BL=16;
-const sm=document.createElement("canvas");sm.width=FW*2;sm.height=FH*2;const sg=sm.getContext("2d",{willReadFrequently:true});
+/* 見比べる絵の大きさ。縦長のカメラのときは縦横を入れ替える（shape） */
+let PW=96,PH=72,FW=192,FH=144,QW=48,QH=36;const BL=16;
+const sm=document.createElement("canvas");sm.width=FW*2;sm.height=FH*2;const sg=sm.getContext("2d",{willReadFrequently:true});sg.imageSmoothingQuality="high"; 
+const md=document.createElement("canvas");md.width=FW*4;md.height=FH*4;const mg=md.getContext("2d");mg.imageSmoothingQuality="high"; /* 2段階でなめらかに縮める。粗いと、同じページでも違って見える */
 let prev=null,lastSig=null,lastFull=null,fresh=true,told=0,turned=true,hot=0,swept=0,calmAt=0,quiet=0,msgUntil=0;
-function resetWatch(){dropCount();prev=null;turned=true;fresh=true;hot=swept=calmAt=0;quiet=performance.now()+400}
+function shape(){const v=camW<camH;[FW,FH]=v?[144,192]:[192,144];[PW,PH]=[FW/2,FH/2];[QW,QH]=[FW/4,FH/4];sm.width=FW*2;sm.height=FH*2;md.width=FW*4;md.height=FH*4;sg.imageSmoothingQuality=mg.imageSmoothingQuality="high"}
+function resetWatch(){if(camW&&(camW<camH)!==(FW<FH)){shape();lastSig=lastFull=null}dropCount();lastBox=null;prev=null;turned=true;fresh=true;hot=swept=calmAt=0;quiet=performance.now()+400}
 /* 画面の真ん中に 1→2→3 を出す（0で消す）。本を見ていても分かるよう小さく音も鳴らす */
 function tick(n){if(n===told)return;told=n;const c=$("count");show(c,n>0);if(!n)return;c.textContent=n;c.style.transform=`rotate(${S.rot}deg)`;sound(3)}
 /* 「1・2・3・カシャ」を同じ間隔で鳴らす。カメラは頼んでから撮れるまで時間がかかるので、
@@ -439,95 +447,160 @@ function startCount(from){const beat=PACES[pace][1]/3,c=C={from,due:performance.
   at(beat,()=>tick(2));at(beat*2,()=>tick(3));at(Math.max(0,beat*3-lag),()=>{c.fired=true;shoot(c)})}
 function dropCount(){if(C){C.t.forEach(clearTimeout);C=null}tick(0)}
 /* いまの絵。f＝模様を比べる細かい絵、c＝位置合わせ用の粗い絵、u＝紙を見分ける絵（赤緑青のいちばん暗い値。木の机は暗く、紙は明るく出る）、sd＝明暗の幅（真っ暗かどうか） */
-function look(full){const W=FW*2,H=FH*2;full?sg.drawImage(video,0,0,W,H):sg.drawImage(video,S.x0*camW,S.y0*camH,(S.x1-S.x0)*camW,(S.y1-S.y0)*camH,0,0,W,H);return read()}
+function look(full){const W=FW*2,H=FH*2;const[x,y,w,h]=full||mode!=="single"?[0,0,camW,camH]:[S.x0*camW,S.y0*camH,(S.x1-S.x0)*camW,(S.y1-S.y0)*camH];
+  mg.drawImage(video,x,y,w,h,0,0,W*2,H*2);sg.drawImage(md,0,0,W,H);return read()}
 function read(){const W=FW*2,H=FH*2;
-  const d=sg.getImageData(0,0,W,H).data,f=new Float32Array(FW*FH),c=new Float32Array(QW*QH),u=new Float32Array(FW*FH),rgb=new Float32Array(PW*PH*3);
-  for(let y=0,i=0;y<H;y++)for(let x=0;x<W;x++,i+=4){const j=((y>>2)*PW+(x>>2))*3;rgb[j]+=d[i]/16;rgb[j+1]+=d[i+1]/16;rgb[j+2]+=d[i+2]/16;u[(y>>1)*FW+(x>>1)]+=Math.min(d[i],d[i+1],d[i+2])/4;f[(y>>1)*FW+(x>>1)]+=(d[i]*77+d[i+1]*150+d[i+2]*29)/1024}
+  const d=sg.getImageData(0,0,W,H).data,f=new Float32Array(FW*FH),c=new Float32Array(QW*QH),u=new Float32Array(FW*FH),rgb=new Float32Array(PW*PH*3),l=new Float32Array(W*H);
+  for(let y=0,i=0;y<H;y++)for(let x=0;x<W;x++,i+=4){const j=((y>>2)*PW+(x>>2))*3;rgb[j]+=d[i]/16;rgb[j+1]+=d[i+1]/16;rgb[j+2]+=d[i+2]/16;u[(y>>1)*FW+(x>>1)]+=Math.min(d[i],d[i+1],d[i+2])/4;f[(y>>1)*FW+(x>>1)]+=(l[y*W+x]=(d[i]*77+d[i+1]*150+d[i+2]*29)/256)/4}
   for(let y=0;y<FH;y++)for(let x=0;x<FW;x++)c[(y>>2)*QW+(x>>2)]+=f[y*FW+x]/16;
-  let m=0,q=0;for(const v of c){m+=v;q+=v*v}m/=c.length;return{f,c,u,rgb,sd:Math.sqrt(Math.max(0,q/c.length-m*m))}}
+  let m=0,q=0;for(const v of c){m+=v;q+=v*v}m/=c.length;return{f,c,u,l,rgb,sd:Math.sqrt(Math.max(0,q/c.length-m*m))}}
+/* a.box があれば、その中（本の上）だけで比べる。机の木目や置いてある物に左右されないため */
 function changed(a,b,TH){
   let best=1e9,gx=0,gy=0; /* まず全体のずれを探す */
   for(let dy=-4;dy<=4;dy++)for(let dx=-4;dx<=4;dx++){let m=0,q=0,n=0;for(let y=4;y<QH-4;y++)for(let x=4;x<QW-4;x++){const e=a.c[y*QW+x]-b.c[(y+dy)*QW+x+dx];m+=e;q+=e*e;n++}const v=q/n-(m/n)**2;if(v<best){best=v;gx=dx*4;gy=dy*4}}
   let ch=0,tot=0;const N=BL*BL; /* 次にマスごとに、少しずらしながら模様の似かたを見る */
-  for(let Y=0;Y<FH;Y+=BL)for(let X=0;X<FW;X+=BL){let sa=0,qa=0;for(let y=0;y<BL;y++)for(let x=0;x<BL;x++){const v=a.f[(Y+y)*FW+X+x];sa+=v;qa+=v*v}const va=qa/N-(sa/N)**2;
+  for(let Y=0;Y<FH;Y+=BL)for(let X=0;X<FW;X+=BL){if(a.box){const p=(X+BL/2)/FW,q=(Y+BL/2)/FH;if(p<a.box[0]||p>a.box[1]||q<a.box[2]||q>a.box[3])continue}let sa=0,qa=0;for(let y=0;y<BL;y++)for(let x=0;x<BL;x++){const v=a.f[(Y+y)*FW+X+x];sa+=v;qa+=v*v}const va=qa/N-(sa/N)**2;
     let top=-1,vb0=0,ok=false;
     for(let dy=-3;dy<=3;dy++)for(let dx=-3;dx<=3;dx++){const U=X+gx+dx,V=Y+gy+dy;if(U<0||V<0||U+BL>FW||V+BL>FH)continue;ok=true;let sb=0,qb=0,ab=0;
       for(let y=0;y<BL;y++)for(let x=0;x<BL;x++){const v=b.f[(V+y)*FW+U+x];sb+=v;qb+=v*v;ab+=v*a.f[(Y+y)*FW+X+x]}
       const vb=qb/N-(sb/N)**2,n=(ab/N-sa*sb/N/N)/Math.sqrt(Math.max(1e-6,va*vb));if(!dx&&!dy)vb0=vb;if(n>top)top=n}
     if(!ok)continue;if(va>36){tot++;if(top<TH)ch++}else if(vb0>100){tot++;ch++}}
   return tot<4?0:ch/tot}
-/* ----- 本が枠に入っているか。入っていれば ""、だめなら理由の文を返す -----
-   カメラの絵全体を明るい所（紙）と暗い所（机）に分け、紙のある範囲を見る。
-   見開き：左右2ページ分の横幅がある／とじ目が点線から大きくずれていない／枠の外へ切れていない。
-   1ページ：表紙は暗いことも色つきのこともあるので「画面のふちと色が違う物」を本とみなす。開いた本の片側だけを撮ることもあるので、1辺のはみ出しは許す。
-   白い机などで紙と机を分けられないときは、左右に文字や絵があれば通す。loose は数えている途中用で、少し甘く見る */
-function place(s,loose){
-  const t=loose?1.5:1,at=(x,y)=>y*PW+x;let g=new Float32Array(PW*PH);
-  for(let y=0;y<PH;y++)for(let x=0;x<PW;x++){const i=y*2*FW+x*2;g[at(x,y)]=Math.max(s.u[i],s.u[i+1],s.u[i+FW],s.u[i+FW+1])}
-  const one=mode==="single",V=vert(),rim=(x,y)=>x<2||y<2||x>=PW-2||y>=PH-2;
-  if(one){const ring=[[],[],[]];for(let y=0;y<PH;y++)for(let x=0;x<PW;x++)if(rim(x,y))for(let k=0;k<3;k++)ring[k].push(s.rgb[at(x,y)*3+k]);
-    const bg=ring.map(a=>a.sort((p,q)=>p-q)[a.length>>1]);for(let i=0;i<g.length;i++)g[i]=Math.max(...bg.map((v,k)=>Math.abs(s.rgb[i*3+k]-v)))}
-  const pass=(src,f)=>{const o=new Float32Array(src.length);for(let y=0;y<PH;y++)for(let x=0;x<PW;x++){let v=src[at(x,y)];for(let j=Math.max(0,y-2);j<=Math.min(PH-1,y+2);j++)for(let i=Math.max(0,x-2);i<=Math.min(PW-1,x+2);i++)v=f(v,src[at(i,j)]);o[at(x,y)]=v}return o};
-  g=pass(pass(g,Math.max),Math.min); /* 文字を紙の色で埋める */
-  const h=new Float64Array(256);let sum=0;for(const v of g){const k=Math.max(0,Math.min(255,v|0));h[k]++;sum+=k}
-  let th=0,best=-1,n0=0,s0=0,gap=0,few=0;const N=g.length;
-  for(let k=0;k<255;k++){n0+=h[k];s0+=k*h[k];if(!n0||n0===N)continue;const d=(sum-s0)/(N-n0)-s0/n0,v=n0*(N-n0)*d*d;if(v>best){best=v;th=k+1;gap=d;few=Math.min(n0,N-n0)/N}}
-  let rp=0,rn=0;if(!one)for(let y=0;y<PH;y++)for(let x=0;x<PW;x++)if(rim(x,y)){rn++;if(g[at(x,y)]>=th)rp++}
-  if(gap<(one?25:35)||few<.04||rp>rn*.8){ /* 紙と机を分けられない（白い机など）。文字や絵のある場所で見る */
-    const half=[[0,0],[0,0]],edge=[0,0];for(let Y=0;Y<FH;Y+=BL)for(let X=0;X<FW;X+=BL){const cx=(X+BL/2)/FW,cy=(Y+BL/2)/FH;
-      let a=0,q=0;for(let y=0;y<BL;y++)for(let x=0;x<BL;x++){const v=s.f[(Y+y)*FW+X+x];a+=v;q+=v*v}a/=BL*BL;const hit=q/BL/BL-a*a>80?1:0;
-      if(!X||!Y||X===FW-BL||Y===FH-BL){edge[0]+=hit;edge[1]++}if(cx<S.x0||cx>S.x1||cy<S.y0||cy>S.y1)continue;
-      const o=half[one||(V?cx:cy)<S.mid?0:1];o[1]++;o[0]+=hit}
-    if(!one&&edge[0]>edge[1]*.25*t)return"本がはみ出しています";
-    return half.every(o=>!o[1]||o[0]/o[1]>=.25/t)?"":"本が見えません"}
-  const M=(x,y)=>g[at(Math.max(0,Math.min(PW-1,x)),Math.max(0,Math.min(PH-1,y)))]>=th;
-  /* 紙のある範囲（列・行ごとの紙の量が、いちばん多い所の4割以上） */
-  const range=(n,m,f)=>{const c=[];for(let i=0;i<n;i++){let k=0;for(let j=0;j<m;j++)if(f(i,j))k++;c.push(k)}const top=Math.max(...c)*.4;let a=0,b=n-1;while(a<b&&c[a]<top)a++;while(b>a&&c[b]<top)b--;return[a/n,(b+1)/n]};
-  const X=range(PW,PH,(i,j)=>M(i,j)),Y=range(PH,PW,(i,j)=>M(j,i)),A=V?X:Y,B=V?Y:X,a0=V?S.x0:S.y0,a1=V?S.x1:S.y1,b0=V?S.y0:S.x0,b1=V?S.y1:S.x1;
-  /* 枠の外 3% の所まで紙が続いていれば、その辺は切れている */
-  const side=(f,n,lo,hi)=>{let k=0,m=0;for(let i=Math.round(lo*n);i<hi*n;i++){m++;if(f(i))k++}return k/m>.5*(loose?1.3:1)},px=v=>Math.floor(v*PW),py=v=>Math.floor(v*PH);
-  const cutAt=[side(i=>M(px(S.x0-.03),i)&&M(px(S.x0+.02),i),PH,S.y0,S.y1),side(i=>M(i,py(S.y0-.03))&&M(i,py(S.y0+.02)),PW,S.x0,S.x1),
-    side(i=>M(px(S.x1+.03),i)&&M(px(S.x1-.02),i),PH,S.y0,S.y1),side(i=>M(i,py(S.y1+.03))&&M(i,py(S.y1-.02)),PW,S.x0,S.x1)];
+/* ----- 本を見つける。撮ってよければ "" 、だめなら理由の文を返す -----
+   見開き：明るい所（紙）と暗い所（机）を分け、いちばん大きな塊を本とみなす。上下左右のふちに直線を当て、
+   とじ目（真ん中あたりの暗い谷）を探して、左右のページの四隅を spot.pages に入れる。画面の点線はただの目安で、分ける位置には使わない。
+   1ページ：表紙は暗いことも色つきのこともあるので「画面のふちと色が違う物」を本とみなし、黄色い枠に入っているかだけを見る。
+   白い机などで紙と机を分けられないときは、左右に文字や絵があれば通し、黄色い枠と点線で切る。loose は数えている途中用で、少し甘く見る */
+let spot=null,lastBox=null;
+/* 半径 R の範囲の最大（sg=1）・最小（sg=-1）。横→縦の順に見る */
+function spread2(src,W,H,R,sg){const t=new Float32Array(src.length),o=new Float32Array(src.length);
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){let v=-1e9;for(let i=Math.max(0,x-R);i<=Math.min(W-1,x+R);i++){const q=src[y*W+i]*sg;if(q>v)v=q}t[y*W+x]=v}
+  for(let x=0;x<W;x++)for(let y=0;y<H;y++){let v=-1e9;for(let j=Math.max(0,y-R);j<=Math.min(H-1,y+R);j++){const q=t[j*W+x];if(q>v)v=q}o[y*W+x]=v*sg}return o}
+const fillText=(g,W,H,R)=>spread2(spread2(g,W,H,R,1),W,H,R,-1); /* 文字を紙の色で埋める */
+function otsu(g){const h=new Float64Array(256),N=g.length;let sum=0,th=0,best=-1,n0=0,s0=0,gap=0,few=0;for(const v of g){const k=Math.max(0,Math.min(255,v|0));h[k]++;sum+=k}
+  for(let k=0;k<255;k++){n0+=h[k];s0+=k*h[k];if(!n0||n0===N)continue;const d=(sum-s0)/(N-n0)-s0/n0,v=n0*(N-n0)*d*d;if(v>best){best=v;th=k+1;gap=d;few=Math.min(n0,N-n0)/N}}return{th,gap,few}}
+/* 列ごとの量が、いちばん多い所の4割以上ある範囲 */
+function extent(c){const top=Math.max(...c)*.4;let a=0,b=c.length-1;while(a<b&&c[a]<top)a++;while(b>a&&c[b]<top)b--;return[a,b+1]}
+/* 点の列 [t,v] に v=m*t+c の直線を当てる。外れた点（指・光の反射・はみ出した紙）には引っぱられない。hi=1 なら大きい側へ、-1 なら小さい側へ、点が入るまで少し広げる */
+function line(p,hi,slope0){const med=a=>a.sort((x,y)=>x-y)[a.length>>1];if(p.length<6)return null;
+  const q=p.length>40?p.filter((_,i)=>i%Math.ceil(p.length/40)===0):p,sl=[];for(let i=0;i<q.length;i++)for(let j=i+1;j<q.length;j++)if(q[j][0]-q[i][0]>4)sl.push((q[j][1]-q[i][1])/(q[j][0]-q[i][0]));
+  let m=sl.length?med(sl):slope0||0;if(Math.abs(m)>.35)m=slope0||0;let c=med(p.map(([t,v])=>v-m*t));
+  const inn=p.filter(([t,v])=>Math.abs(v-m*t-c)<2);if(inn.length>p.length*.4&&inn.length>5){let a=0,b=0,d=0,e=0;for(const[t,v]of inn){a+=t;b+=v;d+=t*t;e+=t*v}const n=inn.length,k=n*d-a*a;if(k>1){m=(n*e-a*b)/k;c=(b-m*a)/n}}
+  const out=p.map(([t,v])=>(v-m*t-c)*hi).filter(v=>v>-2&&v<5).sort((x,y)=>x-y);c+=hi*(Math.max(0,Math.min(3.5,out[out.length*.92|0]||0))+.5);return{m,c}}
+const meet=(u,v)=>{const a=(u.m*v.c+u.c)/(1-u.m*v.m);return[a,v.m*a+v.c]}; /* a=u.m*b+u.c と b=v.m*a+v.c の交点 */
+function place(s,loose){spot=null;return mode==="single"?placeOne(s,loose):placeTwo(s,loose)}
+/* 紙と机を分けられないとき：文字や絵のある場所で見る */
+function byText(s,t){const one=mode==="single",V=vert(),half=[[0,0],[0,0]],edge=[0,0];
+  for(let Y=0;Y<FH;Y+=BL)for(let X=0;X<FW;X+=BL){const cx=(X+BL/2)/FW,cy=(Y+BL/2)/FH;let a=0,q=0;for(let y=0;y<BL;y++)for(let x=0;x<BL;x++){const v=s.f[(Y+y)*FW+X+x];a+=v;q+=v*v}a/=BL*BL;const hit=q/BL/BL-a*a>80?1:0;
+    if(!X||!Y||X===FW-BL||Y===FH-BL){edge[0]+=hit;edge[1]++}if(cx<S.x0||cx>S.x1||cy<S.y0||cy>S.y1)continue;const o=half[one||(V?cx:cy)<S.mid?0:1];o[1]++;o[0]+=hit}
+  if(!one&&edge[0]>edge[1]*.3*t)return"本がはみ出しています";return half.every(o=>!o[1]||o[0]/o[1]>=.25/t)?"":"本が見えません"}
+function placeTwo(s,loose){
+  const t=loose?1.5:1,V=vert(),g=fillText(s.u,FW,FH,3),{th,gap,few}=otsu(g);
+  let rp=0,rn=0;for(let y=0;y<FH;y++)for(let x=0;x<FW;x+=(y<3||y>=FH-3||x<2||x>=FW-3)?1:FW-5){rn++;if(g[y*FW+x]>=th)rp++}
+  if(gap<30||few<.04||rp>rn*.8)return byText(s,t);
+  /* 明るい所をつながりごとに分け、いちばん大きい塊の35%以上あるものだけを本とみなす（床の反射や小さな紙を除く） */
+  const lab=new Int32Array(g.length),size=[0],st=new Int32Array(g.length);
+  for(let i=0;i<g.length;i++){if(lab[i]||g[i]<th)continue;const k=size.length;let n=0,e=1;st[0]=i;lab[i]=k;while(e){const p=st[--e],x=p%FW;n++;const put=q=>{if(!lab[q]&&g[q]>=th){lab[q]=k;st[e++]=q}};if(x)put(p-1);if(x<FW-1)put(p+1);if(p>=FW)put(p-FW);if(p<g.length-FW)put(p+FW)}size.push(n)}
+  const big=Math.max(...size),nA=V?FW:FH,nB=V?FH:FW,I=(a,b)=>V?b*FW+a:a*FW+b,M=(a,b)=>{const k=lab[I(a,b)];return k>0&&size[k]>=big*.35};
+  const ca=new Array(nA).fill(0),cb=new Array(nB).fill(0);for(let a=0;a<nA;a++)for(let b=0;b<nB;b++)if(M(a,b)){ca[a]++;cb[b]++}
+  const A=extent(ca),B=extent(cb),w=A[1]-A[0],h=B[1]-B[0];
+  /* カメラの端まで紙が続いていれば、その辺は切れている。順番は 画面の左・上・右・下 */
+  const end=(f,lo,hi)=>{let k=0;for(let i=lo;i<hi;i++)if(f(i))k++;return k/(hi-lo)>(loose?.45:.3)};
+  const c4=[end(b=>M(1,b),...B),end(a=>M(a,1),...A),end(b=>M(nA-2,b),...B),end(a=>M(a,nB-2),...A)],cutAt=V?c4:[c4[1],c4[0],c4[3],c4[2]];
   const name=i=>"左上右下"[(i-S.rot/90+4)%4],cuts=[0,1,2,3].filter(i=>cutAt[i]);
   if(cuts.length>=2)return"本がはみ出しています";
-  if(one){const inn=(r,a,b)=>(Math.min(r[1],b)-Math.max(r[0],a))/(b-a);return inn(X,S.x0,S.x1)<.4/t||inn(Y,S.y0,S.y1)<.4/t?"本が枠に入っていません":""}
   if(cuts.length)return`${name(cuts[0])}が切れています`;
-  const w=A[1]-A[0],ht=B[1]-B[0],off=(A[0]+A[1])/2-S.mid;
-  if(w<.4*(a1-a0)/t&&ht<.4*(b1-b0)/t)return"本が小さすぎます";
-  if(w*(V?camW:camH)<ht*(V?camH:camW)*.95/t)return"片側のページしか見えません";
-  if(Math.abs(off)>.1*w*t)return`本が${name(V?(off<0?0:2):(off<0?1:3))}に寄っています`;
-  if(w<.45*(a1-a0)/t)return"本が小さすぎます";
-  return""}
-/* 数えている途中で本が枠から外れたら、数えるのをやめる（3回続いたときだけ） */
-function slipped(){const why=place(look(true),true);if(!why){C.out=0;return false}if(++C.out<3)return false;dropCount();calmAt=0;prev=null;msgUntil=performance.now()+700;status(why);return true}
-/* 前に撮ったページから変わったかを見張る。保存している間も呼ばれる */
-function follow(s,calm){if(turned||!lastSig||s.sd<lastSig.sd*.4)return;const c=changed(lastSig,s,.7);
-  hot=c>=NEXT?hot+1:0;if(c>=SWEEP)swept++;
+  if(Math.max(w/nA,h/nB)<.35/t)return"本が小さすぎます";
+  const wide=w/nA*(V?camW:camH)/(h/nB*(V?camH:camW));if(wide<.95/t)return"片側のページしか見えません";
+  /* ふちの点を外側から探し、直線を当てる */
+  const seekA=(b,d)=>{for(let a=d>0?Math.max(0,A[0]-5):Math.min(nA-1,A[1]+4),n=0;n<w/3;a+=d,n++)if(M(a,b))return a+(d>0?0:1);return null},seekB=(a,d)=>{for(let b=d>0?Math.max(0,B[0]-5):Math.min(nB-1,B[1]+4),n=0;n<h/3;b+=d,n++)if(M(a,b))return b+(d>0?0:1);return null};
+  const pick=(lo,hi,f)=>{const o=[];for(let i=Math.round(lo);i<hi;i++){const v=f(i);if(v!==null)o.push([i+.5,v])}return o};
+  const L=line(pick(B[0]+h*.1,B[1]-h*.1,b=>seekA(b,1)),-1)||{m:0,c:A[0]},R=line(pick(B[0]+h*.1,B[1]-h*.1,b=>seekA(b,-1)),1)||{m:0,c:A[1]};
+  /* とじ目：真ん中から本の幅の8%以内で、両わきより暗い線を探す。文字の列も暗いが、上下の余白では途切れる。
+     とじ目は余白まで続くので、上の余白・下の余白・全体の3か所の暗さを足して比べる。はっきりしなければ真ん中 */
+  const bm=(B[0]+B[1])/2,mid=(L.m*bm+L.c+R.m*bm+R.c)/2,ms=(L.m+R.m)/2,D=Math.max(4,Math.round(w*.05)),cl=a=>Math.max(0,Math.min(nA-1,Math.round(a)));let top=-1e9,gu={m:ms,c:mid-ms*bm};
+  const rows=(x,y)=>{const o=[];for(let b=Math.round(B[0]+h*x);b<=B[0]+h*y;b++)o.push(b);return o},bands=[[rows(.025,.085),.5],[rows(.915,.975),.5],[rows(.1,.9).filter((_,i)=>i%2===0),.25]];
+  for(let p=mid-w*.08;p<=mid+w*.08;p+=.5)for(let k=-2;k<=2;k++){const m=ms+k*.015;let v=-Math.abs(p-mid)/w*25-Math.abs(k)*.3;
+    for(const[bs,at]of bands){const d=bs.map(b=>{const a=p+m*(b-bm);return Math.min(g[I(cl(a-D),b)],g[I(cl(a+D),b)])-s.u[I(cl(a),b)]}).sort((x,y)=>x-y);v+=Math.max(-5,Math.min(60,d[d.length*at|0]))}
+    if(v>top){top=v;if(v>7)gu={m,c:p+.5-m*bm}}}
+  const lap=w*.006,pages=[];
+  for(const k of [0,1]){const lo=k?gu.m*bm+gu.c:A[0],hi=k?A[1]:gu.m*bm+gu.c,pad=(hi-lo)*.08;
+    const T=line(pick(lo+pad,hi-pad,a=>seekB(a,1)),-1)||{m:0,c:B[0]},U=line(pick(lo+pad,hi-pad,a=>seekB(a,-1)),1)||{m:0,c:B[1]},l=k?{m:gu.m,c:gu.c-lap}:L,r=k?R:{m:gu.m,c:gu.c+lap};
+    /* q：a小b小・a大b小・a大b大・a小b大 → ページを正しく立てたときの 左上・右上・右下・左下 の順へ */
+    const q=[meet(l,T),meet(r,T),meet(r,U),meet(l,U)].map(([a,b])=>V?[a/nA,b/nB]:[b/nB,a/nA]),o={0:[0,1,2,3],180:[2,3,0,1],90:[3,2,1,0],270:[1,0,3,2]}[S.rot];pages.push(o.map(i=>q[i].map(v=>Math.max(0,Math.min(1,v)))))}
+  const area=q=>Math.abs(q.reduce((z,p,i)=>{const n=q[(i+1)%4];return z+p[0]*n[1]-n[0]*p[1]},0)/2),z=pages.map(area);
+  if(Math.min(...z)<.02||Math.min(...z)<Math.max(...z)*.6)return"片側のページしか見えません";
+  const X=V?A:B,Y=V?B:A;lastBox=[X[0]/FW,X[1]/FW,Y[0]/FH,Y[1]/FH];spot={box:lastBox,pages,valley:top};return""}
+function placeOne(s,loose){
+  const t=loose?1.5:1,rim=(x,y)=>x<2||y<2||x>=PW-2||y>=PH-2,ring=[[],[],[]];let g=new Float32Array(PW*PH);
+  for(let y=0;y<PH;y++)for(let x=0;x<PW;x++)if(rim(x,y))for(let k=0;k<3;k++)ring[k].push(s.rgb[(y*PW+x)*3+k]);
+  const bg=ring.map(a=>a.sort((p,q)=>p-q)[a.length>>1]);for(let i=0;i<g.length;i++)g[i]=Math.max(...bg.map((v,k)=>Math.abs(s.rgb[i*3+k]-v)));
+  g=fillText(g,PW,PH,2);const{th,gap,few}=otsu(g);if(gap<25||few<.04)return byText(s,t);
+  const M=(x,y)=>g[Math.max(0,Math.min(PH-1,y))*PW+Math.max(0,Math.min(PW-1,x))]>=th,cx=new Array(PW).fill(0),cy=new Array(PH).fill(0);for(let y=0;y<PH;y++)for(let x=0;x<PW;x++)if(M(x,y)){cx[x]++;cy[y]++}
+  const X=extent(cx).map(v=>v/PW),Y=extent(cy).map(v=>v/PH);
+  /* 枠の外 3% の所まで続いている辺が2つ以上なら、はみ出している（開いた本の片側だけを撮ることもあるので1辺は許す） */
+  const side=(f,n,lo,hi)=>{let k=0,m=0;for(let i=Math.round(lo*n);i<hi*n;i++){m++;if(f(i))k++}return k/m>.5*(loose?1.3:1)},px=v=>Math.floor(v*PW),py=v=>Math.floor(v*PH);
+  const cuts=[side(i=>M(px(S.x0-.03),i)&&M(px(S.x0+.02),i),PH,S.y0,S.y1),side(i=>M(i,py(S.y0-.03))&&M(i,py(S.y0+.02)),PW,S.x0,S.x1),side(i=>M(px(S.x1+.03),i)&&M(px(S.x1-.02),i),PH,S.y0,S.y1),side(i=>M(i,py(S.y1+.03))&&M(i,py(S.y1-.02)),PW,S.x0,S.x1)];
+  if(cuts.filter(Boolean).length>=2)return"本がはみ出しています";
+  const inn=(r,a,b)=>(Math.min(r[1],b)-Math.max(r[0],a))/(b-a);return inn(X,S.x0,S.x1)<.4/t||inn(Y,S.y0,S.y1)<.4/t?"本が枠に入っていません":""}
+/* ページの見本：見つけた左右のページを、同じ大きさのまっすぐな絵に直したもの。本が小さくても、動いても、傾いても同じように比べられる */
+const GX=120,GY=168;
+function quadMap(q){const[[x0,y0],[x1,y1],[x2,y2],[x3,y3]]=q,ax=x1-x2,bx=x3-x2,sx=x0-x1+x2-x3,ay=y1-y2,by=y3-y2,sy=y0-y1+y2-y3,D=ax*by-bx*ay,g=(sx*by-bx*sy)/D,k=(ax*sy-sx*ay)/D;return[x1-x0+g*x1,y1-y0+g*y1,g,x3-x0+k*x3,y3-y0+k*y3,k,x0,y0,1]}
+function sample(s,pages){const W=FW*2,H=FH*2,l=s.l;return pages.map(q=>{const m=quadMap(q),o=new Float32Array(GX*GY);
+  for(let y=0;y<GY;y++)for(let x=0;x<GX;x++){let v=0;for(let j=0;j<2;j++)for(let i=0;i<2;i++){const a=(x+.25+i*.5)/GX,b=(y+.25+j*.5)/GY,z=m[2]*a+m[5]*b+1,X=Math.max(0,Math.min(W-1.01,(m[0]*a+m[3]*b+m[6])/z*W-.5)),Y=Math.max(0,Math.min(H-1.01,(m[1]*a+m[4]*b+m[7])/z*H-.5)),p=X|0,r=Y|0,e=X-p,f=Y-r,n=r*W+p;
+      v+=(l[n]*(1-e)+l[n+1]*e)*(1-f)+(l[n+W]*(1-e)+l[n+W+1]*e)*f}o[y*GX+x]=v/4}return o})}
+/* 2つの見本の違い（0＝同じ、1＝まるで違う）。縦書きの本はどのページも列の並びが似ているので、文字の粒まで見える細かさで比べる。
+   まずページ全体のずれを半分の細かさで探し、次に24×24の窓ごとに、少しずらしながらいちばん似る度合いを見て平均する。白紙どうしは 0 */
+function differ(P,Q){const B=24,N=B*B,hx=GX/2,hy=GY/2,half=a=>{const o=new Float32Array(hx*hy);for(let y=0;y<hy;y++)for(let x=0;x<hx;x++){const i=y*2*GX+x*2;o[y*hx+x]=(a[i]+a[i+1]+a[i+GX]+a[i+GX+1])/4}return o};let sum=0,cnt=0;
+  for(let k=0;k<P.length;k++){const a=P[k],b=Q[k],u=half(a),v=half(b);let best=-9,ox=0,oy=0;
+    for(let dy=-5;dy<=5;dy++)for(let dx=-5;dx<=5;dx++){let sa=0,sb=0,qa=0,qb=0,ab=0,n=0;for(let y=6;y<hy-6;y++)for(let x=6;x<hx-6;x++){const p=u[y*hx+x],q=v[(y+dy)*hx+x+dx];sa+=p;sb+=q;qa+=p*p;qb+=q*q;ab+=p*q;n++}const c=(ab/n-sa*sb/n/n)/Math.sqrt(Math.max(1e-6,(qa/n-(sa/n)**2)*(qb/n-(sb/n)**2)));if(c>best){best=c;ox=dx*2;oy=dy*2}}
+    for(let Y=12;Y+B<=GY-12;Y+=B)for(let X=12;X+B<=GX-12;X+=B){let sa=0,qa=0,top=-1,vq=0;for(let y=0;y<B;y++)for(let x=0;x<B;x++){const c=a[(Y+y)*GX+X+x];sa+=c;qa+=c*c}const va=qa/N-(sa/N)**2;
+      for(let dy=-3;dy<=3;dy++)for(let dx=-3;dx<=3;dx++){const U=X+ox+dx,V=Y+oy+dy;if(U<0||V<0||U+B>GX||V+B>GY)continue;let sb=0,qb=0,ab=0;for(let y=0;y<B;y++){const i=(Y+y)*GX+X,j=(V+y)*GX+U;for(let x=0;x<B;x++){const c=b[j+x];sb+=c;qb+=c*c;ab+=c*a[i+x]}}const vb=qb/N-(sb/N)**2,n=(ab/N-sa*sb/N/N)/Math.sqrt(Math.max(1e-6,va*vb));if(n>top){top=n;vq=vb}}
+      if(va>25||vq>60){sum+=1-Math.max(0,top);cnt++}}}
+  return cnt<2?0:sum/cnt}
+/* 1以上なら別のページ。実測：同じページは揺れ・傾き・大きさが変わっても 0.09 まで、次のページは 0.29 から */
+const PAGE=.18;
+function apart(a,b){return a.pg&&b.pg&&a.pg.length===b.pg.length?differ(a.pg,b.pg)/PAGE:null}
+/* 本を探して、輪郭を画面に出す */
+function aim(s,loose){const had=!!spot,one=mode==="single",why=place(one?look(true):s,loose);if(!one&&(spot||had))drawOv();if(one){s.pg=sample(s,[[[0,0],[1,0],[1,1],[0,1]]])}else if(spot)mark(s);return why}
+function mark(s){const b=spot.box;s.box=b;s.pg=sample(s,spot.pages)}
+/* 撮り方を切り替えても比べられるよう、画面全体の絵から見開きの見本を作る */
+function markFull(s){const k=spot;spot=null;placeTwo(s,true);if(spot)mark(s);spot=k}
+/* 数えるのをやめるべきか：本が枠から外れた（3回続けて）か、めくられた（2回続けて） */
+function off(s){const why=aim(s,true);if(why){if(++C.out<3)return false;msgUntil=performance.now()+700;dropCount();status(why)}
+  else{C.out=0;const d=apart(C.from,s)??changed(C.from,s,.5)/BREAK;if(d<1.05){C.bad=0;return false}if(++C.bad<2)return false;dropCount();status("動いています…")}
+  calmAt=0;prev=null;return true}
+/* 前に撮ったページから変わったかを見張る。保存している間も呼ばれる。why は本が見つからない理由（めくっている最中など） */
+function follow(s,calm,why){if(turned||!lastSig||s.sd<lastSig.sd*.4)return;const d=apart(lastSig,s);
+  if(d!==null){hot=d>=1?hot+1:0;if(hot>=3)turned=true;return}
+  if(why)return;const c=changed(lastSig,s,.7);hot=c>=NEXT?hot+1:0;if(c>=SWEEP)swept++;
   if(hot>=3||(calm&&swept>=2&&c>=SAME)){turned=true;return}
-  if(calm&&c<SAME){swept=0;lastSig=s}} /* 手持ちで少しずつずれていく分は、見本のほうを合わせる */
+  if(calm&&c<SAME){swept=0;s.box=lastSig.box;lastSig=s}}
 function watch(){
   if(!stream||!camW||video.readyState<2)return;const now=performance.now();
   if(busy){ /* 頼んだあと音が鳴るまでにめくられたら、その写真は使わず数え直す。撮影中に画面が暗くなる端末があるので、暗い絵は無視する */
-    if(C?.fired&&!noDrop){const s=look();if(s.sd<C.from.sd*.4)C.bad=C.out=0;else if(changed(C.from,s,.5)<BREAK){C.bad=0;if(slipped())noDrop=true}else if(++C.bad>=2){dropCount();noDrop=true;calmAt=0;prev=null;status("動いています…")}}
-    else if(!C&&!turned&&now>=quiet)follow(look(),false);
+    if(C?.fired&&!noDrop){const s=look();if(s.sd<C.from.sd*.4)C.bad=C.out=0;else if(off(s))noDrop=true}
+    else if(!C&&!turned&&now>=quiet){const s=look();follow(s,false,aim(s,true))}
     return}
   if(framing)return status(mode==="single"?"黄色い枠をページに合わせます":"黄色い枠を本に、点線をとじ目に合わせます");
+  if((retake!==null||!auto)&&mode!=="single")aim(look(),true);
   if(retake!==null)return status("撮り直し：丸いボタンで撮ります");
   if(!auto)return status(`${count}ページ・丸いボタンで撮ります`);
   if(now<quiet)return;
   const s=look();
-  if(C){if(changed(C.from,s,.5)<BREAK){C.bad=0;slipped()}else if(++C.bad>=2){dropCount();calmAt=0;prev=s;status("動いています…")}return}
+  if(C){off(s);return}
   /* 撮り方や枠を変えた直後：さっき撮ったのと同じ場面なら、めくるまで待つ */
-  if(fresh){fresh=false;if(lastFull){turned=changed(lastFull,look(true),.7)>=NEXT;lastSig=turned?null:s}}
+  if(fresh){fresh=false;if(lastFull){const f=look(true);markFull(f);turned=(apart(lastFull,f)??changed(lastFull,f,.5)/.25)>=1;lastSig=null}}
+  const why=aim(s,false);if(!turned&&!lastSig&&!why)lastSig=s;
   if(!prev){prev=s;return}
-  const calm=changed(prev,s,.5)<=CALM;prev=s;
+  if(mode!=="single"&&!prev.box)prev.box=lastBox;const calm=changed(prev,s,.5)<=CALM;prev=s;
   if(!calm)calmAt=0;else if(!calmAt)calmAt=now;
   const ok=calm&&now-calmAt>=CALM_MS;
-  follow(s,ok);
-  if(!turned){if(now>msgUntil)status(`${count}ページ・めくってください`);return}
+  follow(s,ok,why);
+  if(!turned){if(now>msgUntil)status(ok&&why?why:`${count}ページ・めくってください`);return}
   if(!ok){if(now>msgUntil)status("動いています…");return}
-  if(lastSig&&changed(lastSig,s,.7)<SAME){turned=false;hot=swept=0;return}
-  const why=place(look(true));if(why){status(why);return} /* 本が枠に入るまで数え始めない */
+  if(why){status(why);return} /* 本が枠に入るまで数え始めない */
+  if(lastSig&&(apart(lastSig,s)??changed(lastSig,s,.7)/SAME)<1){turned=false;hot=swept=0;return}
   status("そのまま…",true);startCount(s);
 }
 
@@ -550,15 +623,31 @@ async function grab(onShot){
 }
 /* スマホを真下に向けると写真の向きが画面とずれることがある。直前の画面と文字の模様を見比べて合う向きを選ぶ。
    上下逆（180）は、そのままでは合わず、逆にすればはっきり（0.1以上）よく合うときだけ */
-function turnOf(bm,full){const W=FW*2,H=FH*2,flip=(bm.width>=bm.height)!==(camW>=camH);
-  const miss=r=>{const fw=r%180?bm.height:bm.width,fh=r%180?bm.width:bm.height,k=Math.min(fw/camW,fh/camH);
-    sg.save();sg.translate(W/2,H/2);sg.scale(W/(camW*k),H/(camH*k));sg.rotate(r*Math.PI/180);sg.drawImage(bm,-bm.width/2,-bm.height/2);sg.restore();return changed(full,read(),.6)};
+function toScreen(bm,r){const W=FW*2,H=FH*2,fw=r%180?bm.height:bm.width,fh=r%180?bm.width:bm.height,k=Math.min(fw/camW,fh/camH);
+  sg.save();sg.translate(W/2,H/2);sg.scale(W/(camW*k),H/(camH*k));sg.rotate(r*Math.PI/180);sg.drawImage(bm,-bm.width/2,-bm.height/2);sg.restore()}
+function turnOf(bm,full){const flip=(bm.width>=bm.height)!==(camW>=camH),miss=r=>{toScreen(bm,r);return changed(full,read(),.6)};
   if(flip)return miss(90)<=miss(270)?90:270;
   const a=miss(0);return a>.3&&miss(180)<a-.1?180:0}
+/* 写真の中の四隅 q（左上・右上・右下・左下）を、まっすぐな長方形の1枚にする。傾きと遠近のゆがみが直る。使えない端末では null */
+let GLW=null;
+function warp(bm,q){try{
+  const d=(a,b)=>Math.hypot(q[a][0]-q[b][0],q[a][1]-q[b][1]),w=Math.round((d(0,1)+d(3,2))/2),h=Math.round((d(0,3)+d(1,2))/2);if(w<50||h<50)return null;
+  if(!GLW||GLW.gl.isContextLost()){const c=document.createElement("canvas"),gl=c.getContext("webgl",{preserveDrawingBuffer:true,antialias:false});if(!gl)return null;
+    const sh=(t,x)=>{const o=gl.createShader(t);gl.shaderSource(o,x);gl.compileShader(o);return o},p=gl.createProgram();
+    gl.attachShader(p,sh(gl.VERTEX_SHADER,"attribute vec2 p;varying highp vec2 v;void main(){v=vec2(p.x,1.-p.y);gl_Position=vec4(p*2.-1.,0,1);}"));
+    gl.attachShader(p,sh(gl.FRAGMENT_SHADER,"precision highp float;varying highp vec2 v;uniform mat3 m;uniform sampler2D t;void main(){vec3 k=m*vec3(v,1.);gl_FragColor=vec4(texture2D(t,k.xy/k.z).rgb,1.);}"));
+    gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))return null;gl.useProgram(p);gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([0,0,1,0,0,1,1,1]),gl.STATIC_DRAW);const a=gl.getAttribLocation(p,"p");gl.enableVertexAttribArray(a);gl.vertexAttribPointer(a,2,gl.FLOAT,false,0,0);GLW={c,gl,m:gl.getUniformLocation(p,"m")}}
+  const{c,gl,m}=GLW,lim=gl.getParameter(gl.MAX_TEXTURE_SIZE);if(Math.max(bm.width,bm.height,w,h)>lim)return null;
+  c.width=w;c.height=h;gl.viewport(0,0,w,h);while(gl.getError()){}
+  const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);for(const[a,v]of[[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE],[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR]])gl.texParameteri(gl.TEXTURE_2D,a,v);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,gl.RGB,gl.UNSIGNED_BYTE,bm);
+  gl.uniformMatrix3fv(m,false,quadMap(q.map(([x,y])=>[x/bm.width,y/bm.height])));gl.drawArrays(gl.TRIANGLE_STRIP,0,4);const bad=gl.getError();
+  const o=document.createElement("canvas");o.width=w;o.height=h;o.getContext("2d").drawImage(c,0,0);gl.deleteTexture(t);c.width=c.height=1;return bad||gl.isContextLost()?null:o}catch(e){console.warn(e);return null}}
 async function shoot(c){
   if(busy||!stream||framing)return;if(!c)dropCount();busy=true;const one=mode==="single",run=camRun,book=cur,rt=retake,Z={...S},vt=vert(),fl=firstIsLeft(),cw=camW,ch=camH;$("shutter").disabled=true;
   try{
     const now=look(),full=look(true);
+    let live=null;if(!one){place(full,true);if(spot){live=spot.pages;mark(now);mark(full)}}else{aim(now,true);markFull(full)}
     const bm=await grab(async()=>{if(c){const w=c.due-performance.now();if(w>0)await new Promise(k=>setTimeout(k,w));if(C!==c)return false;C=null}
     tick(0);sound(1);status("撮りました",true);
       lastSig=now;lastFull=full;turned=false;fresh=false;hot=swept=calmAt=0;prev=null;quiet=performance.now()+300;const f=$("flash");f.classList.remove("on");void f.offsetWidth;f.classList.add("on");return true});
@@ -567,13 +656,19 @@ async function shoot(c){
     /* 画面と同じ向きにしたときの大きさ。縦横の比が違うときは、画面と同じ比の真ん中を使う */
     const fw=r0%180?bm.height:bm.width,fh=r0%180?bm.width:bm.height,k=Math.min(fw/cw,fh/ch),vw=cw*k,vh=ch*k,ox=(fw-vw)/2,oy=(fh-vh)/2;
     const lap=.006,A=vt?[Z.x0,Z.y0,Z.mid+lap,Z.y1]:[Z.x0,Z.y0,Z.x1,Z.mid+lap],B=vt?[Z.mid-lap,Z.y0,Z.x1,Z.y1]:[Z.x0,Z.mid-lap,Z.x1,Z.y1];
+    /* 見開きは、撮れた写真そのものの中で本を探し直す（数えている間に少し動いていても合うように）。見つからなければ直前の画面の位置、それも無ければ黄色い枠で切る */
+    let pages=null;if(!one){toScreen(bm,r0);place(read(),true);pages=spot?.pages||live;drawOv()}
+    const finish=async(c,side)=>{const t=document.createElement("canvas"),q=300/Math.max(c.width,c.height);t.width=Math.round(c.width*q);t.height=Math.round(c.height*q);const tg=t.getContext("2d");tg.imageSmoothingQuality="high";tg.drawImage(c,0,0,t.width,t.height);
+      const o={side,w:c.width,h:c.height,blob:await toJpeg(c,.88),thumb:await toJpeg(t,.75)};c.width=t.width=0;return o};
+    /* 画面の向きの割合 → 写真そのものの中の位置 */
+    const inPhoto=([x,y])=>{const X=ox+x*vw-fw/2,Y=oy+y*vh-fh/2,a=-r0*Math.PI/180;return[X*Math.cos(a)-Y*Math.sin(a)+bm.width/2,X*Math.sin(a)+Y*Math.cos(a)+bm.height/2]};
     const cut=async(a,side)=>{const x=ox+a[0]*vw,y=oy+a[1]*vh,w=Math.round((a[2]-a[0])*vw),h=Math.round((a[3]-a[1])*vh),c=document.createElement("canvas");
       c.width=vt?w:h;c.height=vt?h:w;const g=c.getContext("2d");
       g.translate(c.width/2,c.height/2);g.rotate(-Z.rot*Math.PI/180);g.translate(-w/2,-h/2);g.translate(-x,-y); /* ここから画面の向きの座標 */
       g.translate(fw/2,fh/2);g.rotate(r0*Math.PI/180);g.drawImage(bm,-bm.width/2,-bm.height/2);
-      const t=document.createElement("canvas"),q=300/Math.max(c.width,c.height);t.width=Math.round(c.width*q);t.height=Math.round(c.height*q);const tg=t.getContext("2d");tg.imageSmoothingQuality="high";tg.drawImage(c,0,0,t.width,t.height);
-      const o={side,w:c.width,h:c.height,blob:await toJpeg(c,.88),thumb:await toJpeg(t,.75)};c.width=t.width=0;return o};
-    const two=one?[await cut([Z.x0,Z.y0,Z.x1,Z.y1],"S")]:[await cut(A,fl?"L":"R"),await cut(B,fl?"R":"L")];bm.close();
+      return finish(c,side)};
+    const page=async(q,box,side)=>{const c=q&&warp(bm,q.map(inPhoto));return c?finish(c,side):cut(box,side)};
+    const two=one?[await cut([Z.x0,Z.y0,Z.x1,Z.y1],"S")]:[await page(pages?.[0],A,fl?"L":"R"),await page(pages?.[1],B,fl?"R":"L")];bm.close();
     await saveShot(book,rt??nextShot,two,rt!==null);
     if(run!==camRun)return;
     if(rt!==null){toast("撮り直しました");go("book/"+book.id);return}
