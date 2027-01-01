@@ -494,43 +494,67 @@ function byText(s,t){const one=mode==="single",V=vert(),half=[[0,0],[0,0]],edge=
   for(let Y=0;Y<FH;Y+=BL)for(let X=0;X<FW;X+=BL){const cx=(X+BL/2)/FW,cy=(Y+BL/2)/FH;let a=0,q=0;for(let y=0;y<BL;y++)for(let x=0;x<BL;x++){const v=s.f[(Y+y)*FW+X+x];a+=v;q+=v*v}a/=BL*BL;const hit=q/BL/BL-a*a>80?1:0;
     if(!X||!Y||X===FW-BL||Y===FH-BL){edge[0]+=hit;edge[1]++}if(cx<S.x0||cx>S.x1||cy<S.y0||cy>S.y1)continue;const o=half[one||(V?cx:cy)<S.mid?0:1];o[1]++;o[0]+=hit}
   if(!one&&edge[0]>edge[1]*.3*t)return"本がはみ出しています";return half.every(o=>!o[1]||o[0]/o[1]>=.25/t)?"":"本が見えません"}
-function placeTwo(s,loose){
-  const t=loose?1.5:1,V=vert(),g=fillText(s.u,FW,FH,3),{th,gap,few}=otsu(g);
+/* 画面の端からつながっている「紙より赤み・黄みの強い所」（押さえている手・腕・木の床）に 1 を付ける。紙の色は、いちばん明るい所の平均的な色から決める */
+function notPaper(s){const n=PW*PH,c=s.rgb,br=new Float32Array(n),ra=new Float32Array(n);for(let i=0;i<n;i++){br[i]=Math.min(c[i*3],c[i*3+1],c[i*3+2]);ra[i]=c[i*3+2]/Math.max(1,c[i*3])}
+  const lv=[...br].sort((a,b)=>b-a)[n*.3|0],q=[];for(let i=0;i<n;i++)if(br[i]>=lv)q.push(ra[i]);const lim=q.sort((a,b)=>a-b)[q.length>>1]*.86;
+  const o=new Uint8Array(n),st=[],put=i=>{if(!o[i]&&ra[i]<lim&&c[i*3]>50){o[i]=1;st.push(i)}};
+  for(let x=0;x<PW;x++){put(x);put(n-1-x)}for(let y=0;y<PH;y++){put(y*PW);put(y*PW+PW-1)}
+  while(st.length){const i=st.pop(),x=i%PW;if(x)put(i-1);if(x<PW-1)put(i+1);if(i>=PW)put(i-PW);if(i<n-PW)put(i+PW)}return o}
+/* 画面の端ぎりぎり（2.5%）に文字がかかっている辺。余白が端に届いているだけなら数えない。順番は 画面の左・上・右・下 */
+function textAtEdge(s,np,loose){const W=FW*2,H=FH*2,l=s.l,out=[];for(const e of [0,1,2,3]){const ver=e%2===0,len=ver?H:W,dep=Math.round((ver?W:H)*.025);let hit=0,tot=0;
+    for(let a=0;a+24<=len;a+=24){let d=0,lv=0,n=0;for(let k=2;k<dep;k++)for(let i=a;i<a+22;i++){const at=t=>ver?t*W+(e?W-1-k:k):(e===3?H-1-k:k)*W+t,x=ver?(e?W-1-k:k):i,y=ver?i:(e===3?H-1-k:k);if(np[(y>>2)*PW+(x>>2)])continue;d+=Math.abs(l[at(i)]-l[at(i+2)]);lv+=l[at(i)];n++}
+      tot++;if(n>20&&d/n>Math.max(5,lv/n*.05))hit++}
+    out.push(hit/tot>(loose?.45:.3))}return out}
+/* とじ目：真ん中から本の幅の reach 以内で、両わきより暗い線を探す（手で隠れた行は使わない）。文字の列も暗いが、上下の余白では途切れる。
+   とじ目は余白まで続くので、上の余白・下の余白・全体の3か所の暗さを足して比べる。はっきりしなければ真ん中 */
+function gutter(s,g,I,nA,B,w,L,R,reach){const h=B[1]-B[0],bm=(B[0]+B[1])/2,mid=(L.m*bm+L.c+R.m*bm+R.c)/2,ms=(L.m+R.m)/2,D=Math.max(4,Math.round(w*.05)),cl=a=>Math.max(0,Math.min(nA-1,Math.round(a)));let top=-1e9,gu={m:ms,c:mid-ms*bm};
+  const rows=(x,y)=>{const o=[];for(let b=Math.round(B[0]+h*x);b<=B[0]+h*y&&b<B[1];b++)o.push(b);return o},bands=[[rows(.025,.085),.5],[rows(.915,.975),.5],[rows(.1,.9).filter((_,i)=>i%2===0),.25]];
+  for(let p=mid-w*reach;p<=mid+w*reach;p+=.5)for(let k=-2;k<=2;k++){const m=ms+k*.015;let v=-Math.abs(p-mid)/w*25-Math.abs(k)*.3;
+    for(const[bs,at]of bands){const d=[];for(const b of bs){const a=p+m*(b-bm),x=g[I(cl(a-D),b)],y=g[I(cl(a+D),b)];if(x&&y&&g[I(cl(a),b)])d.push(Math.min(x,y)-s.u[I(cl(a),b)])}if(d.length<bs.length*.3)continue;d.sort((x,y)=>x-y);v+=Math.max(-5,Math.min(60,d[d.length*at|0]))}
+    if(v>top){top=v;if(v>7)gu={m,c:p+.5-m*bm}}}
+  return{gu,top}}
+/* ふちの線4本ととじ目から、左右のページの四隅（正しく立てたときの 左上・右上・右下・左下）を作る。tu＝[[1つ目の上,下],[2つ目の上,下]] */
+function corners(L,R,tu,gu,w,V,nA,nB){const lap=w*.006;return[0,1].map(k=>{const[T,U]=tu[k],l=k?{m:gu.m,c:gu.c-lap}:L,r=k?R:{m:gu.m,c:gu.c+lap};
+    const q=[meet(l,T),meet(r,T),meet(r,U),meet(l,U)].map(([a,b])=>V?[a/nA,b/nB]:[b/nB,a/nA]),o={0:[0,1,2,3],180:[2,3,0,1],90:[3,2,1,0],270:[1,0,3,2]}[S.rot];return o.map(i=>q[i].map(v=>Math.max(0,Math.min(1,v))))})}
+/* single を渡すと、とじ目は探さず、紙全体を1枚（開いた本なら真ん中で2枚）として spot.pages に入れる（1ページ撮りで、めくったかを比べるため） */
+function placeTwo(s,loose,single){
+  const t=loose?1.5:1,V=vert(),nA=V?FW:FH,nB=V?FH:FW,I=(a,b)=>V?b*FW+a:a*FW+b,g=fillText(s.u,FW,FH,3),{th,gap,few}=otsu(g),np=s.np=notPaper(s);
+  const name=i=>"左上右下"[(i-S.rot/90+4)%4],edge=textAtEdge(s,np,loose),cuts=[0,1,2,3].filter(i=>edge[i]);
+  const cutWhy=cuts.length>1?"本がはみ出しています":cuts.length?`${name(cuts[0])}が切れています`:"";
+  for(let y=0;y<FH;y++)for(let x=0;x<FW;x++)if(np[(y>>1)*PW+(x>>1)])g[y*FW+x]=0;
   let rp=0,rn=0;for(let y=0;y<FH;y++)for(let x=0;x<FW;x+=(y<3||y>=FH-3||x<2||x>=FW-3)?1:FW-5){rn++;if(g[y*FW+x]>=th)rp++}
-  if(gap<30||few<.04||rp>rn*.8)return byText(s,t);
+  if(gap<30||few<.04||rp>rn*.8){if(single)return"本が見えません"; /* 紙と机を分けられない（白い机、または本が画面いっぱい）。文字のある範囲と黄色い枠を外側のふちにし、とじ目だけ探す */
+    if(cutWhy)return cutWhy;const why=byText(s,t);if(why)return why;
+    let x0=S.x0,x1=S.x1,y0=S.y0,y1=S.y1;for(let Y=0;Y<FH;Y+=BL)for(let X=0;X<FW;X+=BL){let a=0,q=0;for(let y=0;y<BL;y++)for(let x=0;x<BL;x++){const v=s.f[(Y+y)*FW+X+x];a+=v;q+=v*v}a/=BL*BL;if(q/BL/BL-a*a>80){x0=Math.min(x0,X/FW);x1=Math.max(x1,(X+BL)/FW);y0=Math.min(y0,Y/FH);y1=Math.max(y1,(Y+BL)/FH)}}
+    const[a0,a1,b0,b1]=V?[x0,x1,y0,y1]:[y0,y1,x0,x1],c=v=>({m:0,c:v}),B=[Math.round(b0*nB),Math.round(b1*nB)],w=(a1-a0)*nA,{gu,top}=gutter(s,g,I,nA,B,w,c(a0*nA),c(a1*nA),.12);
+    if(top>10){const tu=[c(B[0]),c(B[1])];lastBox=[x0,x1,y0,y1];spot={box:lastBox,pages:corners(c(a0*nA),c(a1*nA),[tu,tu],gu,w,V,nA,nB),valley:top}}
+    return""}
   /* 明るい所をつながりごとに分け、いちばん大きい塊の35%以上あるものだけを本とみなす（床の反射や小さな紙を除く） */
   const lab=new Int32Array(g.length),size=[0],st=new Int32Array(g.length);
   for(let i=0;i<g.length;i++){if(lab[i]||g[i]<th)continue;const k=size.length;let n=0,e=1;st[0]=i;lab[i]=k;while(e){const p=st[--e],x=p%FW;n++;const put=q=>{if(!lab[q]&&g[q]>=th){lab[q]=k;st[e++]=q}};if(x)put(p-1);if(x<FW-1)put(p+1);if(p>=FW)put(p-FW);if(p<g.length-FW)put(p+FW)}size.push(n)}
-  const big=Math.max(...size),nA=V?FW:FH,nB=V?FH:FW,I=(a,b)=>V?b*FW+a:a*FW+b,M=(a,b)=>{const k=lab[I(a,b)];return k>0&&size[k]>=big*.35};
+  const big=Math.max(...size),M=(a,b)=>{const k=lab[I(a,b)];return k>0&&size[k]>=big*.35};
   const ca=new Array(nA).fill(0),cb=new Array(nB).fill(0);for(let a=0;a<nA;a++)for(let b=0;b<nB;b++)if(M(a,b)){ca[a]++;cb[b]++}
   const A=extent(ca),B=extent(cb),w=A[1]-A[0],h=B[1]-B[0];
-  /* カメラの端まで紙が続いていれば、その辺は切れている。順番は 画面の左・上・右・下 */
-  const end=(f,lo,hi)=>{let k=0;for(let i=lo;i<hi;i++)if(f(i))k++;return k/(hi-lo)>(loose?.45:.3)};
-  const c4=[end(b=>M(1,b),...B),end(a=>M(a,1),...A),end(b=>M(nA-2,b),...B),end(a=>M(a,nB-2),...A)],cutAt=V?c4:[c4[1],c4[0],c4[3],c4[2]];
-  const name=i=>"左上右下"[(i-S.rot/90+4)%4],cuts=[0,1,2,3].filter(i=>cutAt[i]);
-  if(cuts.length>=2)return"本がはみ出しています";
-  if(cuts.length)return`${name(cuts[0])}が切れています`;
   if(Math.max(w/nA,h/nB)<.35/t)return"本が小さすぎます";
-  const wide=w/nA*(V?camW:camH)/(h/nB*(V?camH:camW));if(wide<.95/t)return"片側のページしか見えません";
+  const wide=w/nA*(V?camW:camH)/(h/nB*(V?camH:camW));if(!single&&wide<.95/t)return cutWhy||"片側のページしか見えません";
   /* ふちの点を外側から探し、直線を当てる */
   const seekA=(b,d)=>{for(let a=d>0?Math.max(0,A[0]-5):Math.min(nA-1,A[1]+4),n=0;n<w/3;a+=d,n++)if(M(a,b))return a+(d>0?0:1);return null},seekB=(a,d)=>{for(let b=d>0?Math.max(0,B[0]-5):Math.min(nB-1,B[1]+4),n=0;n<h/3;b+=d,n++)if(M(a,b))return b+(d>0?0:1);return null};
   const pick=(lo,hi,f)=>{const o=[];for(let i=Math.round(lo);i<hi;i++){const v=f(i);if(v!==null)o.push([i+.5,v])}return o};
   const L=line(pick(B[0]+h*.1,B[1]-h*.1,b=>seekA(b,1)),-1)||{m:0,c:A[0]},R=line(pick(B[0]+h*.1,B[1]-h*.1,b=>seekA(b,-1)),1)||{m:0,c:A[1]};
-  /* とじ目：真ん中から本の幅の8%以内で、両わきより暗い線を探す。文字の列も暗いが、上下の余白では途切れる。
-     とじ目は余白まで続くので、上の余白・下の余白・全体の3か所の暗さを足して比べる。はっきりしなければ真ん中 */
-  const bm=(B[0]+B[1])/2,mid=(L.m*bm+L.c+R.m*bm+R.c)/2,ms=(L.m+R.m)/2,D=Math.max(4,Math.round(w*.05)),cl=a=>Math.max(0,Math.min(nA-1,Math.round(a)));let top=-1e9,gu={m:ms,c:mid-ms*bm};
-  const rows=(x,y)=>{const o=[];for(let b=Math.round(B[0]+h*x);b<=B[0]+h*y;b++)o.push(b);return o},bands=[[rows(.025,.085),.5],[rows(.915,.975),.5],[rows(.1,.9).filter((_,i)=>i%2===0),.25]];
-  for(let p=mid-w*.08;p<=mid+w*.08;p+=.5)for(let k=-2;k<=2;k++){const m=ms+k*.015;let v=-Math.abs(p-mid)/w*25-Math.abs(k)*.3;
-    for(const[bs,at]of bands){const d=bs.map(b=>{const a=p+m*(b-bm);return Math.min(g[I(cl(a-D),b)],g[I(cl(a+D),b)])-s.u[I(cl(a),b)]}).sort((x,y)=>x-y);v+=Math.max(-5,Math.min(60,d[d.length*at|0]))}
-    if(v>top){top=v;if(v>7)gu={m,c:p+.5-m*bm}}}
-  const lap=w*.006,pages=[];
-  for(const k of [0,1]){const lo=k?gu.m*bm+gu.c:A[0],hi=k?A[1]:gu.m*bm+gu.c,pad=(hi-lo)*.08;
-    const T=line(pick(lo+pad,hi-pad,a=>seekB(a,1)),-1)||{m:0,c:B[0]},U=line(pick(lo+pad,hi-pad,a=>seekB(a,-1)),1)||{m:0,c:B[1]},l=k?{m:gu.m,c:gu.c-lap}:L,r=k?R:{m:gu.m,c:gu.c+lap};
-    /* q：a小b小・a大b小・a大b大・a小b大 → ページを正しく立てたときの 左上・右上・右下・左下 の順へ */
-    const q=[meet(l,T),meet(r,T),meet(r,U),meet(l,U)].map(([a,b])=>V?[a/nA,b/nB]:[b/nB,a/nA]),o={0:[0,1,2,3],180:[2,3,0,1],90:[3,2,1,0],270:[1,0,3,2]}[S.rot];pages.push(o.map(i=>q[i].map(v=>Math.max(0,Math.min(1,v)))))}
+  if(single){const pad=w*.08,T=line(pick(A[0]+pad,A[1]-pad,a=>seekB(a,1)),-1)||{m:0,c:B[0]},U=line(pick(A[0]+pad,A[1]-pad,a=>seekB(a,-1)),1)||{m:0,c:B[1]};const two=wide>=.95,gu=two?{m:(L.m+R.m)/2,c:(L.c+R.c)/2}:R,q=corners(L,R,[[T,U],[T,U]],gu,0,V,nA,nB);spot={pages:two?q:[q[0]]};return""}
+  /* 紙が画面の端まで届いている側（文字が切れていなくても、片方のページだけ細ければ切れている） */
+  const reachEnd=a=>{let k=0;for(let b=B[0];b<B[1];b++)if(M(a,b))k++;return k>h*.5},e0=reachEnd(1),e1=reachEnd(nA-2);
+  const{gu,top}=gutter(s,g,I,nA,B,w,L,R,e0!==e1?.15:.12),bm=(B[0]+B[1])/2,cut=gu.m*bm+gu.c;
+  const span=[[A[0],cut],[cut,A[1]]].map(([lo,hi])=>{const pad=(hi-lo)*.08;return[lo+pad,hi-pad]}),pt=span.map(([lo,hi])=>[pick(lo,hi,a=>seekB(a,1)),pick(lo,hi,a=>seekB(a,-1))]),tu=pt.map(([x,y])=>[line(x,-1)||{m:0,c:B[0]},line(y,1)||{m:0,c:B[1]}]);
+  /* 手で長く隠れたふちは傾きを誤るので、ほかのふちと傾きを見比べ、外れた線は傾きをそろえて外側の点に合わせ直す */
+  const th6=[-L.m,-R.m,tu[0][0].m,tu[0][1].m,tu[1][0].m,tu[1][1].m,...(top>15?[-gu.m]:[])].sort((x,y)=>x-y),ang=th6[th6.length>>1];
+  const mend=(l,p,hi,m)=>{if(Math.abs(l.m-m)<.07||p.length<6)return l;const c=p.map(([x,v])=>(v-m*x)*hi).sort((x,y)=>x-y);return{m,c:hi*(c[c.length*.85|0]+.5)}};
+  const L2=mend(L,pick(B[0]+h*.1,B[1]-h*.1,b=>seekA(b,1)),-1,-ang),R2=mend(R,pick(B[0]+h*.1,B[1]-h*.1,b=>seekA(b,-1)),1,-ang);tu.forEach((v,k)=>{v[0]=mend(v[0],pt[k][0],-1,ang);v[1]=mend(v[1],pt[k][1],1,ang)});
+  const pages=corners(L2,R2,tu,gu,w,V,nA,nB),w0=cut-(L2.m*bm+L2.c),w1=R2.m*bm+R2.c-cut;
+  const thin=e0&&w0<w1*.85?(V?0:1):e1&&w1<w0*.85?(V?2:3):-1,cutWhy2=cutWhy||(thin>=0?`${name(thin)}が切れています`:"");
   const area=q=>Math.abs(q.reduce((z,p,i)=>{const n=q[(i+1)%4];return z+p[0]*n[1]-n[0]*p[1]},0)/2),z=pages.map(area);
-  if(Math.min(...z)<.02||Math.min(...z)<Math.max(...z)*.6)return"片側のページしか見えません";
-  const X=V?A:B,Y=V?B:A;lastBox=[X[0]/FW,X[1]/FW,Y[0]/FH,Y[1]/FH];spot={box:lastBox,pages,valley:top};return""}
+  if(Math.min(...z)<.02||Math.min(...z)<Math.max(...z)*.6)return cutWhy2||"片側のページしか見えません";
+  const X=V?A:B,Y=V?B:A;lastBox=[X[0]/FW,X[1]/FW,Y[0]/FH,Y[1]/FH];spot={box:lastBox,pages,valley:top};return cutWhy2}
 function placeOne(s,loose){
   const t=loose?1.5:1,rim=(x,y)=>x<2||y<2||x>=PW-2||y>=PH-2,ring=[[],[],[]];let g=new Float32Array(PW*PH);
   for(let y=0;y<PH;y++)for(let x=0;x<PW;x++)if(rim(x,y))for(let k=0;k<3;k++)ring[k].push(s.rgb[(y*PW+x)*3+k]);
@@ -546,24 +570,27 @@ function placeOne(s,loose){
 /* ページの見本：見つけた左右のページを、同じ大きさのまっすぐな絵に直したもの。本が小さくても、動いても、傾いても同じように比べられる */
 const GX=120,GY=168;
 function quadMap(q){const[[x0,y0],[x1,y1],[x2,y2],[x3,y3]]=q,ax=x1-x2,bx=x3-x2,sx=x0-x1+x2-x3,ay=y1-y2,by=y3-y2,sy=y0-y1+y2-y3,D=ax*by-bx*ay,g=(sx*by-bx*sy)/D,k=(ax*sy-sx*ay)/D;return[x1-x0+g*x1,y1-y0+g*y1,g,x3-x0+k*x3,y3-y0+k*y3,k,x0,y0,1]}
-function sample(s,pages){const W=FW*2,H=FH*2,l=s.l;return pages.map(q=>{const m=quadMap(q),o=new Float32Array(GX*GY);
+/* np を渡すと、手で隠れた所を -1 にする（比べるときに飛ばす） */
+function sample(s,pages,np){const W=FW*2,H=FH*2,l=s.l;return pages.map(q=>{const m=quadMap(q),o=new Float32Array(GX*GY);
   for(let y=0;y<GY;y++)for(let x=0;x<GX;x++){let v=0;for(let j=0;j<2;j++)for(let i=0;i<2;i++){const a=(x+.25+i*.5)/GX,b=(y+.25+j*.5)/GY,z=m[2]*a+m[5]*b+1,X=Math.max(0,Math.min(W-1.01,(m[0]*a+m[3]*b+m[6])/z*W-.5)),Y=Math.max(0,Math.min(H-1.01,(m[1]*a+m[4]*b+m[7])/z*H-.5)),p=X|0,r=Y|0,e=X-p,f=Y-r,n=r*W+p;
-      v+=(l[n]*(1-e)+l[n+1]*e)*(1-f)+(l[n+W]*(1-e)+l[n+W+1]*e)*f}o[y*GX+x]=v/4}return o})}
+      v+=(l[n]*(1-e)+l[n+1]*e)*(1-f)+(l[n+W]*(1-e)+l[n+W+1]*e)*f}
+      if(np){const a=(x+.5)/GX,b=(y+.5)/GY,z=m[2]*a+m[5]*b+1,X=Math.min(PW-2,Math.max(1,(m[0]*a+m[3]*b+m[6])/z*PW|0)),Y=Math.min(PH-2,Math.max(1,(m[1]*a+m[4]*b+m[7])/z*PH|0)),i=Y*PW+X;if(np[i]||np[i-1]||np[i+1]||np[i-PW]||np[i+PW])v=-4}
+      o[y*GX+x]=v/4}return o})}
 /* 2つの見本の違い（0＝同じ、1＝まるで違う）。縦書きの本はどのページも列の並びが似ているので、文字の粒まで見える細かさで比べる。
    まずページ全体のずれを半分の細かさで探し、次に24×24の窓ごとに、少しずらしながらいちばん似る度合いを見て平均する。白紙どうしは 0 */
-function differ(P,Q){const B=24,N=B*B,hx=GX/2,hy=GY/2,half=a=>{const o=new Float32Array(hx*hy);for(let y=0;y<hy;y++)for(let x=0;x<hx;x++){const i=y*2*GX+x*2;o[y*hx+x]=(a[i]+a[i+1]+a[i+GX]+a[i+GX+1])/4}return o};let sum=0,cnt=0;
+function differ(P,Q){const B=24,N=B*B,hx=GX/2,hy=GY/2,half=a=>{const o=new Float32Array(hx*hy);for(let y=0;y<hy;y++)for(let x=0;x<hx;x++){const i=y*2*GX+x*2;o[y*hx+x]=Math.min(a[i],a[i+1],a[i+GX],a[i+GX+1])<0?-1:(a[i]+a[i+1]+a[i+GX]+a[i+GX+1])/4}return o};let sum=0,cnt=0;
   for(let k=0;k<P.length;k++){const a=P[k],b=Q[k],u=half(a),v=half(b);let best=-9,ox=0,oy=0;
-    for(let dy=-5;dy<=5;dy++)for(let dx=-5;dx<=5;dx++){let sa=0,sb=0,qa=0,qb=0,ab=0,n=0;for(let y=6;y<hy-6;y++)for(let x=6;x<hx-6;x++){const p=u[y*hx+x],q=v[(y+dy)*hx+x+dx];sa+=p;sb+=q;qa+=p*p;qb+=q*q;ab+=p*q;n++}const c=(ab/n-sa*sb/n/n)/Math.sqrt(Math.max(1e-6,(qa/n-(sa/n)**2)*(qb/n-(sb/n)**2)));if(c>best){best=c;ox=dx*2;oy=dy*2}}
-    for(let Y=12;Y+B<=GY-12;Y+=B)for(let X=12;X+B<=GX-12;X+=B){let sa=0,qa=0,top=-1,vq=0;for(let y=0;y<B;y++)for(let x=0;x<B;x++){const c=a[(Y+y)*GX+X+x];sa+=c;qa+=c*c}const va=qa/N-(sa/N)**2;
+    for(let dy=-5;dy<=5;dy++)for(let dx=-5;dx<=5;dx++){let sa=0,sb=0,qa=0,qb=0,ab=0,n=0;for(let y=6;y<hy-6;y++)for(let x=6;x<hx-6;x++){const p=u[y*hx+x],q=v[(y+dy)*hx+x+dx];if(p<0||q<0)continue;sa+=p;sb+=q;qa+=p*p;qb+=q*q;ab+=p*q;n++}if(n<400)continue;const c=(ab/n-sa*sb/n/n)/Math.sqrt(Math.max(1e-6,(qa/n-(sa/n)**2)*(qb/n-(sb/n)**2)));if(c>best){best=c;ox=dx*2;oy=dy*2}}
+    for(let Y=12;Y+B<=GY-12;Y+=B)for(let X=12;X+B<=GX-12;X+=B){let sa=0,qa=0,top=-1,vq=0,hid=0;for(let y=0;y<B;y++)for(let x=0;x<B;x++){const c=a[(Y+y)*GX+X+x],V=Y+y+oy,U=X+x+ox;if(c<0||(V>=0&&V<GY&&U>=0&&U<GX&&b[V*GX+U]<0))hid++;sa+=c;qa+=c*c}if(hid>N*.03)continue;const va=qa/N-(sa/N)**2;
       for(let dy=-3;dy<=3;dy++)for(let dx=-3;dx<=3;dx++){const U=X+ox+dx,V=Y+oy+dy;if(U<0||V<0||U+B>GX||V+B>GY)continue;let sb=0,qb=0,ab=0;for(let y=0;y<B;y++){const i=(Y+y)*GX+X,j=(V+y)*GX+U;for(let x=0;x<B;x++){const c=b[j+x];sb+=c;qb+=c*c;ab+=c*a[i+x]}}const vb=qb/N-(sb/N)**2,n=(ab/N-sa*sb/N/N)/Math.sqrt(Math.max(1e-6,va*vb));if(n>top){top=n;vq=vb}}
       if(va>25||vq>60){sum+=1-Math.max(0,top);cnt++}}}
   return cnt<2?0:sum/cnt}
-/* 1以上なら別のページ。実測：同じページは揺れ・傾き・大きさが変わっても 0.09 まで、次のページは 0.29 から */
-const PAGE=.18;
-function apart(a,b){return a.pg&&b.pg&&a.pg.length===b.pg.length?differ(a.pg,b.pg)/PAGE:null}
+/* 1以上なら別のページ。実測：同じページは揺れ・傾き・大きさ・押さえる手が変わっても 0.19 まで、次のページは 0.27 から */
+const PAGE=.23,PAGE1=.35; /* PAGE1 は1枚だけで比べるとき（同じ 0.32 まで・次 0.48 から） */
+function apart(a,b){return a.pg&&b.pg&&a.kind===b.kind&&a.pg.length===b.pg.length?differ(a.pg,b.pg)/(a.pg.length>1?PAGE:PAGE1):null}
 /* 本を探して、輪郭を画面に出す */
-function aim(s,loose){const had=!!spot,one=mode==="single",why=place(one?look(true):s,loose);if(!one&&(spot||had))drawOv();if(one){s.pg=sample(s,[[[0,0],[1,0],[1,1],[0,1]]])}else if(spot)mark(s);return why}
-function mark(s){const b=spot.box;s.box=b;s.pg=sample(s,spot.pages)}
+function aim(s,loose){const had=!!spot,one=mode==="single",why=place(one?look(true):s,loose);if(!one&&(spot||had))drawOv();if(one){const f=look(true);placeTwo(f,true,true);s.kind=spot?1:0;s.pg=spot?sample(f,spot.pages,f.np):sample(s,[[[0,0],[1,0],[1,1],[0,1]]]);spot=null}else if(spot)mark(s);return why}
+function mark(s){const b=spot.box;s.box=b;s.pg=sample(s,spot.pages,s.np)}
 /* 撮り方を切り替えても比べられるよう、画面全体の絵から見開きの見本を作る */
 function markFull(s){const k=spot;spot=null;placeTwo(s,true);if(spot)mark(s);spot=k}
 /* 数えるのをやめるべきか：本が枠から外れた（3回続けて）か、めくられた（2回続けて） */
